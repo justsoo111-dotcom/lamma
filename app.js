@@ -348,7 +348,7 @@ function roomCard(r) {
   const fresh = Date.now() - ts(r.last_active) < 3 * 60 * 1000;
   return h('a', { href: `#/r/${r.code}`, class: 'card' },
     h('div', { class: 'thumb', style: r.video_thumb ? `background-image:url("${encodeURI(r.video_thumb)}")` : '' },
-      r.phase === 'choosing' ? h('span', { class: 'badge' }, '🗳 دا يختارون') : h('span', { class: 'badge live' }, 'مباشر'),
+      r.phase === 'choosing' ? h('span', { class: 'badge' }, '🗳 دا يختارون') : r.playing ? h('span', { class: 'badge live' }, 'مباشر') : h('span', { class: 'badge' }, '⏸ واگف'),
       fresh && r.viewers ? h('span', { class: 'badge viewers' }, `👥 ${r.viewers}`) : null),
     h('div', { class: 'card-body' },
       h('b', {}, r.name),
@@ -734,7 +734,7 @@ async function renderRoom(code) {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'picks', filter: `room_id=eq.${room.id}` }, () => loadPicksSoon())
     .on('presence', { event: 'sync' }, () => { presenceReady = true; othersHere = presentList().filter((p) => p.uid !== me.id).length; renderPeople(); reconcilePeers(); })
     .on('presence', { event: 'join' }, ({ key, newPresences }) => { if (key !== sid && presenceReady && !newPresences.some((p) => p.uid === me.id)) sysMsg(`${newPresences[0]?.name || 'واحد'} دخل الغرفة 👋`); })
-    .on('presence', { event: 'leave' }, ({ key, leftPresences }) => { dropPeer(key); if (presenceReady) sysMsg(`${leftPresences[0]?.name || 'واحد'} طلع`); })
+    .on('presence', { event: 'leave' }, ({ key, leftPresences }) => { dropPeer(key); if (presenceReady && leftPresences[0]?.uid !== me.id) sysMsg(`${leftPresences[0]?.name || 'واحد'} طلع`); })
     .subscribe((status, err) => {
       if (status === 'SUBSCRIBED') { trackMe(); refetchRoom(); loadNewMsgs(); loadPicks(); }
       if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') { console.warn('realtime', status, err); toast('الاتصال ضعيف، دا أحاول أرجع أتصل...'); }
