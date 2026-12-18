@@ -9,7 +9,7 @@ const sb = createClient(SB_URL, SB_KEY, {
   realtime: { params: { eventsPerSecond: 20 } },
 });
 
-const VERSION = '10';
+const VERSION = '11';
 const $app = document.getElementById('app');
 async function checkVersion() {
   try {
@@ -767,17 +767,9 @@ async function renderRoom(code) {
   onCleanup(() => clearInterval(heartbeat));
 
   // the owner leaving an otherwise empty room ends it right away
-  let token = '';
-  sb.auth.getSession().then(({ data }) => { token = data.session?.access_token || ''; });
   // remembered on every presence update, so it is still right while the page tears down
   const aloneOwner = () => isOwner() && presenceReady && othersHere === 0;
-  const onPageHide = () => {
-    if (!aloneOwner() || !token) return;
-    fetch(`${SB_URL}/rest/v1/rooms?id=eq.${room.id}`, { method: 'DELETE', keepalive: true, headers: { apikey: SB_KEY, Authorization: `Bearer ${token}` } }).catch(() => {});
-  };
-  window.addEventListener('pagehide', onPageHide);
   onCleanup(() => {
-    window.removeEventListener('pagehide', onPageHide);
     if (aloneOwner()) sb.from('rooms').delete().eq('id', room.id).then(() => {});
   });
 
