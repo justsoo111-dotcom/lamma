@@ -7,7 +7,7 @@ const sb = createClient(SB_URL, SB_KEY, {
   realtime: { params: { eventsPerSecond: 20 } },
 });
 
-const VERSION = '6';
+const VERSION = '7';
 const $app = document.getElementById('app');
 async function checkVersion() {
   try {
@@ -367,7 +367,7 @@ async function renderHome() {
     h('h2', { class: 'sec' }, h('span', { class: 'dot' }), 'لمّات شغالة هسه'), live));
 
   async function load() {
-    const since = new Date(Date.now() - 3 * 60 * 1000).toISOString();
+    const since = new Date(Date.now() - 90 * 1000).toISOString();
     const { data } = await sb.from('rooms').select('*').eq('privacy', 'public').gt('last_active', since).order('viewers', { ascending: false }).limit(40);
     if (!alive) return;
     await loadProfiles((data || []).map((r) => r.owner_id));
@@ -701,7 +701,7 @@ async function renderRoom(code) {
   onCleanup(() => document.removeEventListener('visibilitychange', onVis));
 
   /* --- realtime channel --- */
-  let entered = false, presenceReady = false;
+  let entered = false, presenceReady = false, othersHere = 0;
   const channel = sb.channel(`room:${room.id}`, { config: { presence: { key: sid }, broadcast: { self: false } } });
   channel
     .on('broadcast', { event: 'pb' }, ({ payload: p }) => {
@@ -731,7 +731,7 @@ async function renderRoom(code) {
       await loadProfiles([m.user_id]); addMsg(m, true);
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'picks', filter: `room_id=eq.${room.id}` }, () => loadPicksSoon())
-    .on('presence', { event: 'sync' }, () => { presenceReady = true; renderPeople(); reconcilePeers(); })
+    .on('presence', { event: 'sync' }, () => { presenceReady = true; othersHere = presentList().filter((p) => p.uid !== me.id).length; renderPeople(); reconcilePeers(); })
     .on('presence', { event: 'join' }, ({ key, newPresences }) => { if (key !== sid && presenceReady && !newPresences.some((p) => p.uid === me.id)) sysMsg(`${newPresences[0]?.name || 'واحد'} دخل الغرفة 👋`); })
     .on('presence', { event: 'leave' }, ({ key, leftPresences }) => { dropPeer(key); if (presenceReady) sysMsg(`${leftPresences[0]?.name || 'واحد'} طلع`); })
     .subscribe((status, err) => {
@@ -761,8 +761,23 @@ async function renderRoom(code) {
     if (!entered || !amDriver()) return;
     const uids = new Set(presentList().map((p) => p.uid));
     sb.rpc('touch_room', { p_room: room.id, p_viewers: uids.size });
-  }, 30000);
+  }, 20000);
   onCleanup(() => clearInterval(heartbeat));
+
+  // the owner leaving an otherwise empty room ends it right away
+  let token = '';
+  sb.auth.getSession().then(({ data }) => { token = data.session?.access_token || ''; });
+  // remembered on every presence update, so it is still right while the page tears down
+  const aloneOwner = () => isOwner() && presenceReady && othersHere === 0;
+  const onPageHide = () => {
+    if (!aloneOwner() || !token) return;
+    fetch(`${SB_URL}/rest/v1/rooms?id=eq.${room.id}`, { method: 'DELETE', keepalive: true, headers: { apikey: SB_KEY, Authorization: `Bearer ${token}` } }).catch(() => {});
+  };
+  window.addEventListener('pagehide', onPageHide);
+  onCleanup(() => {
+    window.removeEventListener('pagehide', onPageHide);
+    if (aloneOwner()) sb.from('rooms').delete().eq('id', room.id).then(() => {});
+  });
 
   /* --- enter: the video shows straight away; audio unlocks on the first tap --- */
   let audioCtx = null;
