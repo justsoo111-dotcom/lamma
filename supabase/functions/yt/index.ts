@@ -1,7 +1,9 @@
 // لمّة: بحث يوتيوب + الرائج + المشابه، مع تخزين مؤقت حتى نوفّر من حصة المفتاح اليومية
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
-const KEY = Deno.env.get('YOUTUBE_API_KEY') ?? '';
+// browser key of the site (locked to the site address + YouTube/Drive APIs); sent with the site as referrer
+const KEY = Deno.env.get('YOUTUBE_API_KEY') || 'AIzaSyDij4WAAqsA7f72AtEtToxyRSlhQIaF-9I';
+const SITE = 'https://justsoo111-dotcom.github.io/lamma/';
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -19,7 +21,7 @@ function dur(iso = '') {
 async function yt(path: string, params: Record<string, string>) {
   const u = new URL(`https://www.googleapis.com/youtube/v3/${path}`);
   for (const [k, v] of Object.entries({ ...params, key: KEY })) u.searchParams.set(k, v);
-  const r = await fetch(u);
+  const r = await fetch(u, { headers: { Referer: SITE } });
   const j = await r.json();
   if (!r.ok) throw new Error(j?.error?.errors?.[0]?.reason || j?.error?.message || 'youtube error');
   return j;

@@ -2,6 +2,16 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 
 const SB_URL = 'https://kdzpeztnujioedqlcxdm.supabase.co';
 const SB_KEY = 'sb_publishable_KtmheOfafo8WGMUSyxWZbA_2Em9YMWo';
+// Google key, locked to this site and to the YouTube + Drive APIs only
+const G_KEY = 'AIzaSyDij4WAAqsA7f72AtEtToxyRSlhQIaF-9I';
+const driveSrc = (id) => `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media&key=${G_KEY}`;
+async function driveInfo(id) {
+  try {
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?fields=name,mimeType,thumbnailLink,videoMediaMetadata&key=${G_KEY}`);
+    if (!r.ok) return { error: r.status };
+    return await r.json();
+  } catch { return { error: 'net' }; }
+}
 // ?as=name keeps a separate sign-in per tab (lets two accounts be tested side by side)
 const AS = (new URLSearchParams(location.search).get('as') || '').replace(/\W/g, '').slice(0, 12);
 const sb = createClient(SB_URL, SB_KEY, {
@@ -140,7 +150,7 @@ function parseVideo(raw) {
   const host = u.hostname.replace(/^www\.|^m\.|^music\./, '');
   if (host === 'drive.google.com' || host === 'drive.usercontent.google.com' || host === 'docs.google.com') {
     const id = (u.pathname.match(/\/file\/d\/([\w-]{10,})/) || [])[1] || u.searchParams.get('id') || '';
-    if (/^[\w-]{10,}$/.test(id)) return { kind: 'drive', id, thumb: `https://drive.google.com/thumbnail?id=${id}&sz=w640`, title: '' };
+    if (/^[\w-]{10,}$/.test(id)) return { kind: 'drive', id, thumb: '', title: '' };
     return null;
   }
   if (host === 'youtu.be') { const id = u.pathname.slice(1, 12); if (/^[\w-]{11}$/.test(id)) return yt(id); }
@@ -158,7 +168,11 @@ function parseVideo(raw) {
   function yt(id) { return { kind: 'youtube', id, thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, title: '' }; }
 }
 async function videoTitle(v) {
-  if (v.kind === 'drive') return 'فيديو من Google Drive';
+  if (v.kind === 'drive') {
+    const info = await driveInfo(v.id);
+    if (info.thumbnailLink && !v.thumb) v.thumb = info.thumbnailLink;
+    return (info.name || 'فيديو من Google Drive').replace(/\.(mp4|mkv|mov|webm|avi|m4v)$/i, '');
+  }
   if (v.kind !== 'youtube') return v.title || 'فيديو';
   try {
     const r = await fetch(`https://noembed.com/embed?url=${encodeURIComponent('https://www.youtube.com/watch?v=' + v.id)}`);
@@ -454,7 +468,7 @@ function createPlayer(stage, { onEnded, onError, onState, onMode }) {
           setTimeout(res, 12000);
         });
       } else {
-        const src = k === 'drive' ? `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t` : id;
+        const src = k === 'drive' ? driveSrc(id) : id;
         video = h('video', { playsinline: true, preload: 'auto', src });
         video.addEventListener('ended', () => onEnded?.());
         video.addEventListener('error', () => {
@@ -603,7 +617,7 @@ async function renderRoom(code) {
   const player = createPlayer(stage, {
     onEnded: () => onVideoEnded(),
     onError: (code) => {
-      if (code === 'drive') { toast('Google Drive ما سمح بالتشغيل المتزامن لهذا الملف، فكل واحد يشغّله بنفسه. تأكد إن الملف مشارك "أي شخص لديه الرابط"', 6500); return; }
+      if (code === 'drive') { driveInfo(room.video_id).then((i) => toast(i.error === 404 || i.error === 403 ? 'هذا الملف مو مشارك للكل. من Drive خليه "أي شخص لديه الرابط"' : 'Google Drive ما سمح يشتغل هسه، جرّب بعد شوية', 6500)); return; }
       toast(code === 101 || code === 150 ? 'صاحب هذا الفيديو ما يسمح يشتغل برّه يوتيوب، جرّب غيره' : code === 'file' ? 'ما گدرت أشغّل رابط الفيديو' : 'صار خطأ بتشغيل الفيديو', 4000);
     },
     onMode: (free) => { shield.style.display = free ? 'none' : ''; },
