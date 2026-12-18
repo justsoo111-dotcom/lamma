@@ -1,8 +1,0 @@
-<!doctype html><meta charset="utf-8"><body style="font:16px sans-serif"><p id="o">loading...</p><video id="v" muted playsinline preload="metadata" style="width:480px"></video>
-<script>
-const id=new URLSearchParams(location.search).get('id');
-const v=document.getElementById('v'),o=document.getElementById('o');
-v.onloadedmetadata=()=>{o.textContent='RESULT OK '+v.videoWidth+'x'+v.videoHeight+' '+Math.round(v.duration)+'s';v.play().then(()=>setTimeout(()=>o.textContent+=' | playing at '+v.currentTime.toFixed(1),3000)).catch(e=>o.textContent+=' play:'+e.name)};
-v.onerror=()=>o.textContent='RESULT ERROR '+(v.error&&v.error.code);
-v.src='https://www.googleapis.com/drive/v3/files/'+id+'?alt=media&key=AIzaSyDij4WAAqsA7f72AtEtToxyRSlhQIaF-9I';
-</script>
