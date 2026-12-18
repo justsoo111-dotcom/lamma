@@ -125,6 +125,11 @@ function parseVideo(raw) {
   let u;
   try { u = new URL(s.startsWith('http') ? s : 'https://' + s); } catch { return null; }
   const host = u.hostname.replace(/^www\.|^m\.|^music\./, '');
+  if (host === 'drive.google.com' || host === 'drive.usercontent.google.com' || host === 'docs.google.com') {
+    const id = (u.pathname.match(/\/file\/d\/([\w-]{10,})/) || [])[1] || u.searchParams.get('id') || '';
+    if (/^[\w-]{10,}$/.test(id)) return { kind: 'drive', id, thumb: `https://drive.google.com/thumbnail?id=${id}&sz=w640`, title: '' };
+    return null;
+  }
   if (host === 'youtu.be') { const id = u.pathname.slice(1, 12); if (/^[\w-]{11}$/.test(id)) return yt(id); }
   if (host.endsWith('youtube.com') || host === 'youtube-nocookie.com') {
     const v = u.searchParams.get('v');
@@ -140,6 +145,7 @@ function parseVideo(raw) {
   function yt(id) { return { kind: 'youtube', id, thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, title: '' }; }
 }
 async function videoTitle(v) {
+  if (v.kind === 'drive') return 'فيديو من Google Drive';
   if (v.kind !== 'youtube') return v.title || 'فيديو';
   try {
     const r = await fetch(`https://noembed.com/embed?url=${encodeURIComponent('https://www.youtube.com/watch?v=' + v.id)}`);
@@ -242,7 +248,7 @@ function newCode() { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; co
 function openCreate() {
   let privacy = 'public', control = 'host';
   const nameIn = h('input', { placeholder: 'مثلاً: سهرة الخميس 🍿', maxlength: 60, value: `غرفة ${myProfile?.display_name || ''}`.trim() });
-  const linkIn = h('input', { placeholder: 'رابط يوتيوب أو رابط فيديو مباشر (اختياري)', dir: 'ltr' });
+  const linkIn = h('input', { placeholder: 'رابط يوتيوب أو Google Drive (اختياري)', dir: 'ltr' });
   const err = h('div', { class: 'err' });
   const body = h('div', { class: 'stack' },
     h('label', { class: 'f' }, 'اسم الغرفة', nameIn),
@@ -255,7 +261,7 @@ function openCreate() {
       const name = nameIn.value.trim();
       if (!name) { err.textContent = 'اكتب اسم للغرفة'; return; }
       let v = null;
-      if (linkIn.value.trim()) { v = parseVideo(linkIn.value); if (!v) { err.textContent = 'الرابط مو مدعوم. حط رابط يوتيوب أو رابط فيديو مباشر'; return; } }
+      if (linkIn.value.trim()) { v = parseVideo(linkIn.value); if (!v) { err.textContent = 'الرابط مو مدعوم. حط رابط يوتيوب أو Google Drive أو فيديو مباشر'; return; } }
       e.target.disabled = true;
       const row = { name, privacy, control, owner_id: me.id };
       if (v) Object.assign(row, { video_kind: v.kind, video_id: v.id, video_thumb: v.thumb, video_title: await videoTitle(v), playing: false, position: 0 });
@@ -356,16 +362,16 @@ function ytApi() {
     document.head.append(h('script', { src: 'https://www.youtube.com/iframe_api' }));
   }));
 }
-function createPlayer(stage, { onEnded, onError, onState }) {
-  let kind = null, vid = null, yt = null, video = null, ready = false, token = 0;
+function createPlayer(stage, { onEnded, onError, onState, onMode }) {
+  let kind = null, vid = null, yt = null, video = null, ready = false, token = 0, unsynced = false;
   const empty = () => h('div', { class: 'stage-empty' }, h('div', {}, h('b', {}, 'ماكو فيديو شغال'), 'روح لتبويب الاقتراحات وحط رابط يوتيوب أو فيديو'));
   stage.append(empty());
   return {
-    get kind() { return kind; }, get vid() { return vid; }, get ready() { return ready; },
+    get kind() { return kind; }, get vid() { return vid; }, get ready() { return ready; }, get unsynced() { return unsynced; },
     async load(k, id) {
       if (k === kind && id === vid) return;
       const my = ++token;
-      ready = false; kind = k; vid = id;
+      ready = false; kind = k; vid = id; unsynced = false; onMode?.(false);
       try { yt?.destroy(); } catch { /* */ }
       yt = null; video = null; stage.replaceChildren();
       if (!k || !id) { stage.append(empty()); return; }
@@ -387,9 +393,18 @@ function createPlayer(stage, { onEnded, onError, onState }) {
           setTimeout(res, 12000);
         });
       } else {
-        video = h('video', { playsinline: true, preload: 'auto', src: id });
+        const src = k === 'drive' ? `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t` : id;
+        video = h('video', { playsinline: true, preload: 'auto', src });
         video.addEventListener('ended', () => onEnded?.());
-        video.addEventListener('error', () => onError?.('file'));
+        video.addEventListener('error', () => {
+          if (my !== token) return;
+          if (k === 'drive') {
+            // Drive refused direct streaming: fall back to Drive's own player (no remote control, so no sync)
+            video = null; ready = false; unsynced = true; onMode?.(true);
+            stage.replaceChildren(h('iframe', { src: `https://drive.google.com/file/d/${encodeURIComponent(id)}/preview`, allow: 'autoplay; fullscreen; encrypted-media', allowfullscreen: true }));
+            onError?.('drive');
+          } else onError?.('file');
+        });
         video.addEventListener('play', () => onState?.(1));
         video.addEventListener('pause', () => onState?.(2));
         stage.append(video);
@@ -431,7 +446,8 @@ async function renderRoom(code) {
   const stage = h('div', { class: 'stage' });
   const floaters = h('div', { class: 'floaters' });
   const speakers = h('div', { class: 'speakers' });
-  const wrap = h('div', { class: 'stage-wrap' }, stage, h('div', { class: 'shield', ondblclick: () => fullscreen() }), floaters, speakers);
+  const shield = h('div', { class: 'shield', ondblclick: () => fullscreen() });
+  const wrap = h('div', { class: 'stage-wrap' }, stage, shield, floaters, speakers);
   const playBtn = h('button', { class: 'icon-btn ctl', title: 'تشغيل/إيقاف', onclick: () => togglePlay() }, icon('play'));
   const curEl = h('span', { class: 'time' }, '0:00');
   const durEl = h('span', { class: 'time' }, '0:00');
@@ -467,10 +483,10 @@ async function renderRoom(code) {
   const chatIn = h('input', { placeholder: 'اكتب رسالة...', maxlength: 500 });
   panes.chat = h('div', { class: 'pane' }, chatList, h('form', { class: 'composer', onsubmit: (e) => { e.preventDefault(); sendChat(); } }, chatIn, h('button', { class: 'icon-btn', title: 'إرسال' }, icon('send'))));
 
-  const linkIn = h('input', { placeholder: 'رابط يوتيوب أو رابط فيديو مباشر', dir: 'ltr' });
+  const linkIn = h('input', { placeholder: 'رابط يوتيوب أو Google Drive أو فيديو مباشر', dir: 'ltr' });
   const playNowBtn = h('button', { class: 'btn sm primary', onclick: () => addFromInput(true) }, '▶ شغّله هسه');
   const queueList = h('div', { class: 'scroll' });
-  panes.queue = h('div', { class: 'pane' }, h('div', { class: 'addbox' }, linkIn, h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => addFromInput(false) }, '+ اقترح'), playNowBtn), h('div', { class: 'subtle' }, 'صوّتوا 👍 على الاقتراحات، والأكثر أصوات يشتغل بعد ما يخلص الفيديو.')), queueList);
+  panes.queue = h('div', { class: 'pane' }, h('div', { class: 'addbox' }, linkIn, h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => addFromInput(false) }, '+ اقترح'), playNowBtn), h('div', { class: 'subtle' }, 'صوّتوا 👍 على الاقتراحات، والأكثر أصوات يشتغل بعد ما يخلص الفيديو. ملفات Google Drive لازم تكون مشاركة "أي شخص لديه الرابط".')), queueList);
 
   const peopleList = h('div', { class: 'scroll' });
   panes.people = h('div', { class: 'pane' }, peopleList);
@@ -512,7 +528,8 @@ async function renderRoom(code) {
     nowTitle.textContent = room.video_title || (room.video_id ? 'فيديو' : 'ماكو فيديو بعد');
     nowMeta.replaceChildren(
       h('span', { class: 'pill' }, room.control === 'all' ? '👥 الكل يتحكم' : `👑 ${nameOf(room.owner_id)} يتحكم`),
-      room.video_kind === 'youtube' ? h('a', { class: 'pill', href: `https://youtu.be/${room.video_id}`, target: '_blank', rel: 'noopener' }, 'يوتيوب ↗') : null);
+      room.video_kind === 'youtube' ? h('a', { class: 'pill', href: `https://youtu.be/${room.video_id}`, target: '_blank', rel: 'noopener' }, 'يوتيوب ↗') : null,
+      room.video_kind === 'drive' ? h('span', { class: 'pill' }, '📁 Google Drive') : null);
   }
   renderHeader();
 
@@ -521,8 +538,10 @@ async function renderRoom(code) {
   const player = createPlayer(stage, {
     onEnded: () => onVideoEnded(),
     onError: (code) => {
+      if (code === 'drive') { toast('Google Drive ما سمح بالتشغيل المتزامن لهذا الملف، فكل واحد يشغّله بنفسه. تأكد إن الملف مشارك "أي شخص لديه الرابط"', 6500); return; }
       toast(code === 101 || code === 150 ? 'صاحب هذا الفيديو ما يسمح يشتغل برّه يوتيوب، جرّب غيره' : code === 'file' ? 'ما گدرت أشغّل رابط الفيديو' : 'صار خطأ بتشغيل الفيديو', 4000);
     },
+    onMode: (free) => { shield.style.display = free ? 'none' : ''; },
     onState: (s) => { if (s === 'blocked') toast('اضغط على زر التشغيل حتى يشتغل الصوت'); },
   });
   onCleanup(() => player.destroy());
@@ -749,7 +768,7 @@ async function renderRoom(code) {
   const pokeQueue = () => { channel.send({ type: 'broadcast', event: 'q', payload: {} }); loadQueue(); };
   async function addFromInput(playNow) {
     const v = parseVideo(linkIn.value);
-    if (!v) { toast('حط رابط يوتيوب أو رابط فيديو مباشر صحيح'); return; }
+    if (!v) { toast('حط رابط يوتيوب أو Google Drive أو فيديو مباشر صحيح'); return; }
     linkIn.value = '';
     const title = await videoTitle(v);
     if (playNow) {
