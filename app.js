@@ -299,7 +299,7 @@ function videoBrowser(actions, { compact = false } = {}) {
   const ytBox = h('form', { class: 'searchbar', onsubmit: (e) => { e.preventDefault(); run(qIn.value); } }, qIn, h('button', { class: 'btn primary' }, 'بحث'));
   const linkBox = h('form', { class: 'searchbar', style: 'display:none', onsubmit: (e) => { e.preventDefault(); fromLink(); } }, linkIn, h('button', { class: 'btn primary' }, 'تمام'));
   function setSrc(v) {
-    src = v; ytBox.style.display = v === 'youtube' ? '' : 'none'; linkBox.style.display = v === 'youtube' ? 'none' : '';
+    src = v; ytBox.style.display = v === 'youtube' ? '' : 'none'; if (trendTitle) trendTitle.style.display = v === 'youtube' ? '' : 'none'; linkBox.style.display = v === 'youtube' ? 'none' : '';
     linkIn.placeholder = v === 'drive' ? 'https://drive.google.com/file/d/...' : 'https://.../video.mp4';
     hint.textContent = v === 'drive' ? 'لازم الملف يكون مشارك "أي شخص لديه الرابط".' : v === 'link' ? 'رابط مباشر لملف فيديو (mp4 أو webm).' : '';
     if (v === 'youtube') run(qIn.value); else grid.replaceChildren();
@@ -315,6 +315,7 @@ function videoBrowser(actions, { compact = false } = {}) {
     const direct = parseVideo(q);
     if (direct && /^(https?:|www\.|youtu)/.test(q.trim())) { direct.title = await videoTitle(direct); grid.replaceChildren(vcard(direct, actions)); return; }
     const my = ++seq;
+    if (trendTitle) trendTitle.textContent = q.trim() ? `نتائج "${q.trim()}"` : 'الرائج هسه';
     grid.replaceChildren(...Array.from({ length: compact ? 3 : 8 }, () => h('div', { class: 'sk', style: compact ? 'height:74px' : '' })));
     const j = await ytFetch(q);
     if (my !== seq) return;
@@ -322,9 +323,10 @@ function videoBrowser(actions, { compact = false } = {}) {
     if (j.error) { grid.replaceChildren(h('div', { class: 'empty' }, j.error === 'quota' ? 'خلصت بحوث اليوم، جرّب باچر أو الصق رابط مباشرة' : 'صار خطأ بالبحث، جرّب مرة ثانية')); return; }
     grid.replaceChildren(...(j.items.length ? j.items.map((it) => vcard(it, actions)) : [h('div', { class: 'empty' }, 'ماكو نتائج')]));
   }
+  const trendTitle = !compact ? h('h2', { class: 'sec', style: 'margin:18px 0 10px' }, 'الرائج هسه') : null;
   const el = h('div', { class: 'browser' },
     seg([['youtube', '▶️ يوتيوب'], ['drive', '📁 Google Drive'], ['link', '🔗 رابط']], src, setSrc),
-    ytBox, linkBox, hint, !compact ? h('h2', { class: 'sec', style: 'margin:18px 0 10px' }, 'الرائج هسه') : null, grid);
+    ytBox, linkBox, hint, trendTitle, grid);
   setTimeout(() => run(''), 0);
   el.refresh = () => run(qIn.value);
   return el;
