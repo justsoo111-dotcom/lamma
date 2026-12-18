@@ -245,36 +245,89 @@ function seg(options, value, onChange) {
 }
 function newCode() { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; const r = crypto.getRandomValues(new Uint8Array(6)); for (const x of r) s += A[x % A.length]; return s; }
 
-function openCreate() {
+/* ---------- youtube browser ---------- */
+const ytCache = new Map();
+async function ytFetch(q = '') {
+  const key = q.trim().toLowerCase();
+  if (ytCache.has(key)) return ytCache.get(key);
+  const { data: { session } } = await sb.auth.getSession();
+  const r = await fetch(`${SB_URL}/functions/v1/yt${key ? '?q=' + encodeURIComponent(q.trim()) : ''}`, { headers: { apikey: SB_KEY, Authorization: `Bearer ${session?.access_token || SB_KEY}` } });
+  const j = await r.json().catch(() => ({}));
+  if (j.items) ytCache.set(key, j.items);
+  return j;
+}
+function vcard(it, actions) {
+  return h('div', { class: 'vcard' },
+    h('div', { class: 'thumb', style: it.thumb ? `background-image:url("${encodeURI(it.thumb)}")` : '' }, it.duration ? h('span', { class: 'badge viewers' }, it.duration) : null,
+      it.kind === 'drive' ? h('span', { class: 'badge', style: 'position:absolute;top:8px;right:8px' }, '📁 Drive') : null),
+    h('div', { class: 'vbody' }, h('b', {}, it.title || 'فيديو'), it.channel ? h('small', {}, it.channel) : null, h('div', { class: 'vacts' }, actions(it))));
+}
+// source picker: YouTube search/trending, Google Drive, direct link
+function videoBrowser(actions, { compact = false } = {}) {
+  let src = 'youtube';
+  const grid = h('div', { class: compact ? 'vlist' : 'vgrid' });
+  const qIn = h('input', { placeholder: 'دوّر بيوتيوب أو الصق رابط...', enterkeyhint: 'search' });
+  const linkIn = h('input', { dir: 'ltr' });
+  const hint = h('div', { class: 'subtle' });
+  const ytBox = h('form', { class: 'searchbar', onsubmit: (e) => { e.preventDefault(); run(qIn.value); } }, qIn, h('button', { class: 'btn primary' }, 'بحث'));
+  const linkBox = h('form', { class: 'searchbar', style: 'display:none', onsubmit: (e) => { e.preventDefault(); fromLink(); } }, linkIn, h('button', { class: 'btn primary' }, 'تمام'));
+  function setSrc(v) {
+    src = v; ytBox.style.display = v === 'youtube' ? '' : 'none'; linkBox.style.display = v === 'youtube' ? 'none' : '';
+    linkIn.placeholder = v === 'drive' ? 'https://drive.google.com/file/d/...' : 'https://.../video.mp4';
+    hint.textContent = v === 'drive' ? 'لازم الملف يكون مشارك "أي شخص لديه الرابط".' : v === 'link' ? 'رابط مباشر لملف فيديو (mp4 أو webm).' : '';
+    if (v === 'youtube') run(qIn.value); else grid.replaceChildren();
+  }
+  async function fromLink() {
+    const v = parseVideo(linkIn.value);
+    if (!v) return toast('الرابط مو مدعوم');
+    v.title = await videoTitle(v);
+    grid.replaceChildren(vcard(v, actions));
+  }
+  let seq = 0;
+  async function run(q) {
+    const direct = parseVideo(q);
+    if (direct && /^(https?:|www\.|youtu)/.test(q.trim())) { direct.title = await videoTitle(direct); grid.replaceChildren(vcard(direct, actions)); return; }
+    const my = ++seq;
+    grid.replaceChildren(...Array.from({ length: compact ? 3 : 8 }, () => h('div', { class: 'sk', style: compact ? 'height:74px' : '' })));
+    const j = await ytFetch(q);
+    if (my !== seq) return;
+    if (j.error === 'no_key') { grid.replaceChildren(h('div', { class: 'empty' }, 'البحث بيوتيوب بعده ما مفعّل. هسه الصق رابط الفيديو من يوتيوب بالمربع فوگ.')); return; }
+    if (j.error) { grid.replaceChildren(h('div', { class: 'empty' }, j.error === 'quota' ? 'خلصت بحوث اليوم، جرّب باچر أو الصق رابط مباشرة' : 'صار خطأ بالبحث، جرّب مرة ثانية')); return; }
+    grid.replaceChildren(...(j.items.length ? j.items.map((it) => vcard(it, actions)) : [h('div', { class: 'empty' }, 'ماكو نتائج')]));
+  }
+  const el = h('div', { class: 'browser' },
+    seg([['youtube', '▶️ يوتيوب'], ['drive', '📁 Google Drive'], ['link', '🔗 رابط']], src, setSrc),
+    ytBox, linkBox, hint, !compact ? h('h2', { class: 'sec', style: 'margin:18px 0 10px' }, 'الرائج هسه') : null, grid);
+  setTimeout(() => run(''), 0);
+  el.refresh = () => run(qIn.value);
+  return el;
+}
+
+/* ---------- new lamma (room starts from a video) ---------- */
+function renderNew() {
+  $app.replaceChildren(h('div', { class: 'page' }, header(),
+    h('h1', { class: 'pagetitle' }, 'شنو تريدون تشوفون؟'),
+    videoBrowser((it) => [h('button', { class: 'btn sm primary', onclick: () => startRoom(it) }, 'شوفه ويا جماعتك')])));
+}
+function startRoom(it) {
   let privacy = 'public', control = 'host';
-  const nameIn = h('input', { placeholder: 'مثلاً: سهرة الخميس 🍿', maxlength: 60, value: `غرفة ${myProfile?.display_name || ''}`.trim() });
-  const linkIn = h('input', { placeholder: 'رابط يوتيوب أو Google Drive (اختياري)', dir: 'ltr' });
   const err = h('div', { class: 'err' });
-  const body = h('div', { class: 'stack' },
-    h('label', { class: 'f' }, 'اسم الغرفة', nameIn),
-    h('label', { class: 'f' }, 'منو يشوف الغرفة؟', seg([['public', '🌍 عامة'], ['private', '🔒 بالرابط بس']], privacy, (v) => (privacy = v))),
-    h('label', { class: 'f' }, 'منو يتحكم بالفيديو؟', seg([['host', '👑 أنا بس'], ['all', '👥 الكل']], control, (v) => (control = v))),
-    h('label', { class: 'f' }, 'أول فيديو', linkIn), err);
-  modal('غرفة جديدة', body, (close) => [
-    h('button', { class: 'btn ghost', onclick: close }, 'إلغاء'),
-    h('button', { class: 'btn primary', onclick: async (e) => {
-      const name = nameIn.value.trim();
-      if (!name) { err.textContent = 'اكتب اسم للغرفة'; return; }
-      let v = null;
-      if (linkIn.value.trim()) { v = parseVideo(linkIn.value); if (!v) { err.textContent = 'الرابط مو مدعوم. حط رابط يوتيوب أو Google Drive أو فيديو مباشر'; return; } }
-      e.target.disabled = true;
-      const row = { name, privacy, control, owner_id: me.id };
-      if (v) Object.assign(row, { video_kind: v.kind, video_id: v.id, video_thumb: v.thumb, video_title: await videoTitle(v), playing: false, position: 0 });
-      for (let i = 0; i < 4; i++) {
-        row.code = newCode();
-        const { error } = await sb.from('rooms').insert(row);
-        if (!error) { close(); location.hash = `#/r/${row.code}`; return; }
-        if (error.code !== '23505') { err.textContent = 'صار خطأ: ' + error.message; break; }
-      }
-      e.target.disabled = false;
-    } }, 'سوّي الغرفة'),
-  ]);
-  setTimeout(() => nameIn.select(), 50);
+  modal('لمّة جديدة', h('div', { class: 'stack' },
+    h('div', { class: 'thumb', style: `border-radius:14px;${it.thumb ? `background-image:url("${encodeURI(it.thumb)}")` : ''}` }),
+    h('b', {}, it.title),
+    h('label', { class: 'f' }, 'منو يگدر يدخل؟', seg([['public', '🌍 الكل'], ['private', '🔒 بالرابط بس']], privacy, (v) => (privacy = v))),
+    h('label', { class: 'f' }, 'منو يتحكم بالتشغيل؟', seg([['host', '👑 أنا بس'], ['all', '👥 الكل']], control, (v) => (control = v))), err),
+  (close) => [h('button', { class: 'btn primary', onclick: async (e) => {
+    e.target.disabled = true;
+    const row = { name: (it.title || 'لمّة').slice(0, 60), privacy, control, owner_id: me.id, video_kind: it.kind, video_id: it.id, video_title: it.title, video_thumb: it.thumb || '', playing: true, position: 0, state_at: new Date(now()).toISOString() };
+    for (let i = 0; i < 4; i++) {
+      row.code = newCode();
+      const { error } = await sb.from('rooms').insert(row);
+      if (!error) { close(); location.hash = `#/r/${row.code}`; return; }
+      if (error.code !== '23505') { err.textContent = 'صار خطأ: ' + error.message; break; }
+    }
+    e.target.disabled = false;
+  } }, 'يلا نبدي 🎬')]);
 }
 
 /* ---------- home ---------- */
@@ -282,7 +335,7 @@ function roomCard(r) {
   const fresh = Date.now() - ts(r.last_active) < 3 * 60 * 1000;
   return h('a', { href: `#/r/${r.code}`, class: 'card' },
     h('div', { class: 'thumb', style: r.video_thumb ? `background-image:url("${encodeURI(r.video_thumb)}")` : '' },
-      r.playing && fresh ? h('span', { class: 'badge live' }, 'مباشر') : h('span', { class: 'badge' }, r.privacy === 'private' ? '🔒 خاصة' : timeAgo(r.last_active)),
+      r.phase === 'choosing' ? h('span', { class: 'badge' }, '🗳 دا يختارون') : h('span', { class: 'badge live' }, 'مباشر'),
       fresh && r.viewers ? h('span', { class: 'badge viewers' }, `👥 ${r.viewers}`) : null),
     h('div', { class: 'card-body' },
       h('b', {}, r.name),
@@ -291,33 +344,28 @@ function roomCard(r) {
 }
 async function renderHome() {
   const live = h('div', { class: 'grid' }, h('div', { class: 'sk' }), h('div', { class: 'sk' }), h('div', { class: 'sk' }));
-  const mine = h('div', { class: 'grid' });
   const codeIn = h('input', { placeholder: 'الكود', maxlength: 6, dir: 'ltr' });
   $app.replaceChildren(h('div', { class: 'page' }, header(),
     h('section', { class: 'hero' },
       h('h1', {}, 'شوفوا سوا، ولو كل واحد بمكان'),
-      h('p', {}, 'سوّي غرفة، دز الرابط لجماعتك، وشغّلوا نفس الفيديو بنفس اللحظة، ويا دردشة وصوت مباشر وتصويت على اللي يشتغل بعده.'),
+      h('p', {}, 'اختار فيديو، دز الرابط لجماعتك، وشوفوه بنفس اللحظة ويا دردشة وصوت مباشر. ومن يخلص، صوّتوا على اللي بعده.'),
       h('div', { class: 'hero-actions' },
-        h('button', { class: 'btn primary', onclick: openCreate }, '+ سوّي غرفة'),
+        h('a', { class: 'btn primary big', href: '#/new' }, '+ سوّي لمّة'),
         h('form', { class: 'join', onsubmit: (e) => { e.preventDefault(); const c = codeIn.value.trim().toUpperCase(); if (c.length >= 4) location.hash = `#/r/${c}`; } }, codeIn, h('button', { class: 'btn ghost' }, 'ادخل')))),
-    h('h2', { class: 'sec' }, h('span', { class: 'dot' }), 'غرف شغالة هسه'), live,
-    h('h2', { class: 'sec' }, 'غرفي'), mine));
+    h('h2', { class: 'sec' }, h('span', { class: 'dot' }), 'لمّات شغالة هسه'), live));
 
   async function load() {
-    const since = new Date(Date.now() - 12 * 3600 * 1000).toISOString();
-    const [a, b] = await Promise.all([
-      sb.from('rooms').select('*').eq('privacy', 'public').gt('last_active', since).order('last_active', { ascending: false }).limit(40),
-      sb.from('rooms').select('*').eq('owner_id', me.id).order('last_active', { ascending: false }).limit(24),
-    ]);
-    const all = [...(a.data || []), ...(b.data || [])];
-    await loadProfiles(all.map((r) => r.owner_id));
-    const pub = (a.data || []).sort((x, y) => (y.playing - x.playing) || ((y.viewers || 0) - (x.viewers || 0)));
-    live.replaceChildren(...(pub.length ? pub.map(roomCard) : [h('div', { class: 'empty' }, 'ماكو غرف عامة شغالة هسه. سوّي وحدة وخلّي جماعتك يدخلون 🎬')]));
-    mine.replaceChildren(...((b.data || []).length ? b.data.map(roomCard) : [h('div', { class: 'empty' }, 'بعدك ما سويت غرفة')]));
+    const since = new Date(Date.now() - 3 * 60 * 1000).toISOString();
+    const { data } = await sb.from('rooms').select('*').eq('privacy', 'public').gt('last_active', since).order('viewers', { ascending: false }).limit(40);
+    if (!alive) return;
+    await loadProfiles((data || []).map((r) => r.owner_id));
+    live.replaceChildren(...((data || []).length ? data.map(roomCard) : [h('div', { class: 'empty' }, 'ماكو لمّات عامة هسه. سوّي وحدة وخلّي جماعتك يدخلون 🎬')]));
   }
+  let alive = true;
+  onCleanup(() => { alive = false; });
   await load();
   const ch = sb.channel('home').on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, debounce(load, 800)).subscribe();
-  const iv = setInterval(load, 60000);
+  const iv = setInterval(load, 30000);
   onCleanup(() => { sb.removeChannel(ch); clearInterval(iv); });
 }
 
@@ -447,7 +495,7 @@ async function renderRoom(code) {
   const floaters = h('div', { class: 'floaters' });
   const speakers = h('div', { class: 'speakers' });
   const shield = h('div', { class: 'shield', ondblclick: () => fullscreen() });
-  const wrap = h('div', { class: 'stage-wrap' }, stage, shield, floaters, speakers);
+  const wrap = h('div', { class: 'stage-wrap' }, stage, shield, endScreen, floaters, speakers);
   const playBtn = h('button', { class: 'icon-btn ctl', title: 'تشغيل/إيقاف', onclick: () => togglePlay() }, icon('play'));
   const curEl = h('span', { class: 'time' }, '0:00');
   const durEl = h('span', { class: 'time' }, '0:00');
@@ -468,7 +516,7 @@ async function renderRoom(code) {
   const tabBtns = {}, panes = {};
   const chatBadge = h('span', { class: 'cnt', style: 'display:none' });
   const peopleCnt = h('span', { class: 'cnt', style: 'background:var(--card2)' }, '1');
-  const queueCnt = h('span', { class: 'cnt', style: 'display:none;background:var(--card2)' });
+  const nextCnt = h('span', { class: 'cnt', style: 'display:none;background:var(--card2)' });
   let activeTab = 'chat', unread = 0;
   function setTab(t) {
     activeTab = t;
@@ -476,22 +524,28 @@ async function renderRoom(code) {
     if (t === 'chat') { unread = 0; chatBadge.style.display = 'none'; chatList.scrollTop = chatList.scrollHeight; }
   }
   tabBtns.chat = h('button', { onclick: () => setTab('chat') }, 'الدردشة', chatBadge);
-  tabBtns.queue = h('button', { onclick: () => setTab('queue') }, 'الاقتراحات', queueCnt);
+  tabBtns.queue = h('button', { onclick: () => setTab('queue') }, 'الجاي', nextCnt);
   tabBtns.people = h('button', { onclick: () => setTab('people') }, 'الموجودين', peopleCnt);
 
   const chatList = h('div', { class: 'scroll' });
   const chatIn = h('input', { placeholder: 'اكتب رسالة...', maxlength: 500 });
   panes.chat = h('div', { class: 'pane' }, chatList, h('form', { class: 'composer', onsubmit: (e) => { e.preventDefault(); sendChat(); } }, chatIn, h('button', { class: 'icon-btn', title: 'إرسال' }, icon('send'))));
 
-  const linkIn = h('input', { placeholder: 'رابط يوتيوب أو Google Drive أو فيديو مباشر', dir: 'ltr' });
-  const playNowBtn = h('button', { class: 'btn sm primary', onclick: () => addFromInput(true) }, '▶ شغّله هسه');
-  const queueList = h('div', { class: 'scroll' });
-  panes.queue = h('div', { class: 'pane' }, h('div', { class: 'addbox' }, linkIn, h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => addFromInput(false) }, '+ اقترح'), playNowBtn), h('div', { class: 'subtle' }, 'صوّتوا 👍 على الاقتراحات، والأكثر أصوات يشتغل بعد ما يخلص الفيديو. ملفات Google Drive لازم تكون مشاركة "أي شخص لديه الرابط".')), queueList);
+  const suggList = h('div', {});
+  const nextBrowser = videoBrowser((it) => [
+    h('button', { class: 'btn sm', onclick: () => suggest(it) }, '+ اقترح'),
+    canControl() ? h('button', { class: 'btn sm primary', onclick: () => playNow(it) }, '▶ هسه') : null,
+  ], { compact: true });
+  panes.queue = h('div', { class: 'pane' }, h('div', { class: 'scroll' },
+    h('div', { class: 'subtle', style: 'padding:0 0 6px' }, 'اقتراحات الجماعة (تطلع بالتصويت من يخلص الفيديو)'), suggList,
+    h('div', { class: 'subtle', style: 'padding:14px 0 6px' }, 'دوّر واقترح'), nextBrowser));
 
   const peopleList = h('div', { class: 'scroll' });
   panes.people = h('div', { class: 'pane' }, peopleList);
 
   const settingsBtn = h('button', { class: 'icon-btn', title: 'إعدادات الغرفة', onclick: () => openSettings() }, icon('gear'));
+  const endBtn = h('button', { class: 'btn sm danger', onclick: () => endRoom() }, 'إنهاء');
+  const endScreen = h('div', { class: 'endscreen', style: 'display:none' });
   const gate = h('div', { class: 'gate' }, h('div', {},
     h('h2', {}, room.name),
     h('p', {}, 'اضغط حتى تدخل وتشتغل المزامنة والصوت'),
@@ -504,7 +558,7 @@ async function renderRoom(code) {
       h('div', { class: 'room-title' }, titleEl, subEl),
       h('span', { class: 'code-chip', title: 'انسخ الكود', onclick: () => navigator.clipboard?.writeText(room.code).then(() => toast('انسخ الكود ✅')) }, room.code),
       h('button', { class: 'icon-btn', title: 'شارك', onclick: () => share(room.code, room.name) }, icon('share')),
-      settingsBtn),
+      settingsBtn, endBtn),
     h('div', { class: 'room-body' },
       h('div', { class: 'room-main' }, wrap, controls,
         h('div', { class: 'now' }, h('div', { style: 'flex:1;min-width:0' }, nowTitle, nowMeta)),
@@ -524,7 +578,7 @@ async function renderRoom(code) {
     subEl.textContent = `${room.privacy === 'private' ? '🔒 خاصة' : '🌍 عامة'} · صاحبها ${nameOf(room.owner_id)}`;
     settingsBtn.style.display = isOwner() ? '' : 'none';
     controls.classList.toggle('locked', !canControl());
-    playNowBtn.style.display = canControl() ? '' : 'none';
+    endBtn.style.display = isOwner() ? '' : 'none';
     nowTitle.textContent = room.video_title || (room.video_id ? 'فيديو' : 'ماكو فيديو بعد');
     nowMeta.replaceChildren(
       h('span', { class: 'pill' }, room.control === 'all' ? '👥 الكل يتحكم' : `👑 ${nameOf(room.owner_id)} يتحكم`),
@@ -585,7 +639,7 @@ async function renderRoom(code) {
     if (error) toast('ما گدرت أحدّث التشغيل');
   }
   function togglePlay() {
-    if (!room.video_id) { setTab('queue'); linkIn.focus(); return; }
+    if (!room.video_id) { setTab('queue'); return; }
     sendPlayback(!room.playing, player.ready ? player.time() : expected());
   }
   function paintPlay() { playBtn.replaceChildren(icon(room.playing ? 'pause' : 'play')); }
@@ -601,15 +655,22 @@ async function renderRoom(code) {
     const list = presentList();
     const owners = list.filter((p) => p.uid === room.owner_id).map((p) => p.sid).sort();
     if (owners.length) return owners[0] === sid;
-    if (room.control !== 'all') return false;
     return list.map((p) => p.sid).sort()[0] === sid;
   }
   async function onVideoEnded() {
-    if (lastEndedFor === room.video_id) return;
+    if (lastEndedFor === room.video_id || room.phase !== 'watching') return;
     lastEndedFor = room.video_id;
-    if (!amDriver() && !(canControl() && presentList().length <= 1)) return;
-    const { data } = await sb.rpc('play_queue', { p_room: room.id, p_queue: null });
-    if (!data) await sendPlayback(false, player.duration());
+    if (!amDriver()) return;
+    const seen = new Set([room.video_id]);
+    const opts = [];
+    const add = (it) => { if (it && !seen.has(it.id) && opts.length < 8) { seen.add(it.id); opts.push(it); } };
+    (room.suggestions || []).forEach(add);
+    if (opts.length < 8) {
+      const j = await ytFetch(room.video_kind === 'youtube' ? (room.video_title || '') : '').catch(() => ({}));
+      (j.items || []).forEach(add);
+    }
+    const { error } = await sb.rpc('start_choosing', { p_room: room.id, p_options: opts });
+    if (error) console.warn(error);
   }
 
   const uiTick = setInterval(() => {
@@ -637,7 +698,7 @@ async function renderRoom(code) {
     })
     .on('broadcast', { event: 'react' }, ({ payload }) => floatEmoji(payload.e))
     .on('broadcast', { event: 'rtc' }, ({ payload }) => onSignal(payload).catch((e) => console.warn('rtc', e)))
-    .on('broadcast', { event: 'q' }, () => loadQueueSoon())
+    .on('broadcast', { event: 'pk' }, () => loadPicksSoon())
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${room.id}` }, ({ new: row }) => {
       const videoChanged = row.video_id !== room.video_id;
       const fresh = ts(row.state_at) >= ts(room.state_at) - 800;
@@ -645,16 +706,15 @@ async function renderRoom(code) {
       room = { ...room, ...row };
       if (!videoChanged && !fresh) Object.assign(room, keep);
       if (videoChanged) sysMsg(`يشتغل هسه: ${row.video_title || 'فيديو جديد'}`);
-      renderHeader(); paintPlay(); apply(videoChanged);
+      renderHeader(); paintPlay(); apply(videoChanged); renderNext();
     })
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'rooms', filter: `id=eq.${room.id}` }, () => {
-      toast('صاحب الغرفة حذفها'); location.hash = '#/';
+      toast('خلصت اللمّة 👋'); location.hash = '#/';
     })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `room_id=eq.${room.id}` }, async ({ new: m }) => {
       await loadProfiles([m.user_id]); addMsg(m, true);
     })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'queue', filter: `room_id=eq.${room.id}` }, () => loadQueueSoon())
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'votes', filter: `room_id=eq.${room.id}` }, () => loadQueueSoon())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'picks', filter: `room_id=eq.${room.id}` }, () => loadPicksSoon())
     .on('presence', { event: 'sync' }, () => { presenceReady = true; renderPeople(); reconcilePeers(); })
     .on('presence', { event: 'join' }, ({ key, newPresences }) => { if (key !== sid && presenceReady && !newPresences.some((p) => p.uid === me.id)) sysMsg(`${newPresences[0]?.name || 'واحد'} دخل الغرفة 👋`); })
     .on('presence', { event: 'leave' }, ({ key, leftPresences }) => { dropPeer(key); if (presenceReady) sysMsg(`${leftPresences[0]?.name || 'واحد'} طلع`); })
@@ -666,7 +726,7 @@ async function renderRoom(code) {
 
   async function refetchRoom() {
     const { data } = await sb.from('rooms').select('*').eq('id', room.id).maybeSingle();
-    if (data && alive) { room = data; renderHeader(); paintPlay(); apply(true); }
+    if (data && alive) { room = data; renderHeader(); paintPlay(); apply(true); renderNext(); }
   }
   function trackMe() {
     channel.track({ uid: me.id, name: myProfile?.display_name || 'ضيف', avatar: avatarUrlOf(myProfile), mic: micOn, entered, at: Date.now() }).catch(() => {});
@@ -742,59 +802,83 @@ async function renderRoom(code) {
     channel.send({ type: 'broadcast', event: 'react', payload: { e } });
   }
 
-  /* --- queue + votes --- */
-  async function loadQueue() {
-    const [{ data: q }, { data: v }] = await Promise.all([
-      sb.from('queue').select('*').eq('room_id', room.id).eq('played', false).order('created_at'),
-      sb.from('votes').select('queue_id,user_id').eq('room_id', room.id),
-    ]);
+  /* --- up next: suggestions, end-of-video vote, owner decides --- */
+  let picks = [];
+  async function loadPicks() {
+    const { data } = await sb.from('picks').select('user_id,video_id').eq('room_id', room.id);
     if (!alive) return;
-    const items = q || [];
-    await loadProfiles(items.map((i) => i.added_by));
-    const counts = {}, mine = new Set();
-    for (const x of v || []) { counts[x.queue_id] = (counts[x.queue_id] || 0) + 1; if (x.user_id === me.id) mine.add(x.queue_id); }
-    items.sort((a, b) => (counts[b.id] || 0) - (counts[a.id] || 0) || ts(a.created_at) - ts(b.created_at));
-    queueCnt.textContent = items.length; queueCnt.style.display = items.length ? '' : 'none';
-    if (!items.length) { queueList.replaceChildren(h('div', { class: 'empty' }, 'ماكو اقتراحات. حط رابط فوگ واقترح شي تشوفوه 🍿')); return; }
-    queueList.replaceChildren(...items.map((it, i) => h('div', { class: 'qitem' + (i === 0 ? ' top' : '') },
-      h('div', { class: 'qthumb', style: it.thumb ? `background-image:url("${encodeURI(it.thumb)}")` : '' }),
-      h('div', { class: 'qinfo' }, h('b', {}, it.title || 'فيديو'), h('small', {}, `${i === 0 ? '⏭ الجاي · ' : ''}اقترحه ${nameOf(it.added_by)}`),
-        h('div', {},
-          canControl() ? h('button', { class: 'mini', onclick: () => playItem(it.id) }, '▶ شغّل') : null,
-          (it.added_by === me.id || isOwner()) ? h('button', { class: 'mini', onclick: () => removeItem(it.id) }, '🗑 شيل') : null)),
-      h('div', { class: 'qacts' }, h('button', { class: 'vote' + (mine.has(it.id) ? ' on' : ''), onclick: () => vote(it.id, mine.has(it.id)) }, '👍', counts[it.id] || 0)))));
+    picks = data || [];
+    renderNext();
   }
-  const loadQueueSoon = debounce(loadQueue, 250);
-  const pokeQueue = () => { channel.send({ type: 'broadcast', event: 'q', payload: {} }); loadQueue(); };
-  async function addFromInput(playNow) {
-    const v = parseVideo(linkIn.value);
-    if (!v) { toast('حط رابط يوتيوب أو Google Drive أو فيديو مباشر صحيح'); return; }
-    linkIn.value = '';
-    const title = await videoTitle(v);
-    if (playNow) {
-      if (!canControl()) return toast('بس صاحب الغرفة يگدر يشغّل مباشرة. اقترحه وصوّتوا عليه');
-      const { error } = await sb.rpc('set_video', { p_room: room.id, p_kind: v.kind, p_video: v.id, p_title: title, p_thumb: v.thumb });
-      if (error) toast('ما گدرت أشغّله: ' + error.message);
-      return;
-    }
-    const { error } = await sb.from('queue').insert({ room_id: room.id, added_by: me.id, kind: v.kind, video_id: v.id, title, thumb: v.thumb });
-    if (error) return toast('ما گدرت أضيفه');
+  const loadPicksSoon = debounce(loadPicks, 200);
+  async function suggest(it) {
+    const { error } = await sb.rpc('suggest', { p_room: room.id, p_item: it });
+    if (error) return toast('ما گدرت أقترحه');
     toast('انضاف للاقتراحات ✅');
-    pokeQueue();
   }
-  async function vote(qid, had) {
-    const r = had ? await sb.from('votes').delete().eq('queue_id', qid).eq('user_id', me.id)
-      : await sb.from('votes').insert({ queue_id: qid, user_id: me.id, room_id: room.id });
-    if (r.error) toast('ما گدرت أصوّت');
-    pokeQueue();
-  }
-  async function playItem(qid) {
-    const { error } = await sb.rpc('play_queue', { p_room: room.id, p_queue: qid });
+  async function playNow(it) {
+    if (!canControl()) return;
+    const { error } = await sb.rpc('set_video', { p_room: room.id, p_kind: it.kind, p_video: it.id, p_title: it.title || 'فيديو', p_thumb: it.thumb || '' });
     if (error) toast('ما گدرت أشغّله');
-    pokeQueue();
   }
-  async function removeItem(qid) { await sb.from('queue').delete().eq('id', qid); pokeQueue(); }
-  loadQueue();
+  async function choose(id) {
+    const { error } = await sb.rpc('choose', { p_room: room.id, p_video: id });
+    if (error) toast('ما گدرت أشغّله');
+  }
+  async function vote(id) {
+    const { error } = await sb.rpc('pick', { p_room: room.id, p_video: id });
+    if (error) return toast('ما گدرت أصوّت');
+    channel.send({ type: 'broadcast', event: 'pk', payload: {} });
+    loadPicks();
+  }
+  async function endRoom() {
+    if (!isOwner()) return;
+    modal('إنهاء اللمّة؟', h('p', { style: 'color:var(--mute);margin:0' }, 'الغرفة تنحذف والكل يطلع منها.'), (close) => [
+      h('button', { class: 'btn ghost', onclick: close }, 'لا'),
+      h('button', { class: 'btn danger', onclick: async () => { await sb.from('rooms').delete().eq('id', room.id); close(); location.hash = '#/'; } }, 'إي، أنهيها'),
+    ]);
+  }
+  function renderNext() {
+    const sug = room.suggestions || [];
+    nextCnt.textContent = sug.length; nextCnt.style.display = sug.length ? '' : 'none';
+    suggList.replaceChildren(...(sug.length ? sug.map((it) => vcard(it, () => [
+      h('small', { style: 'color:var(--mute)' }, `اقترحه ${nameOf(it.by)}`),
+      canControl() ? h('button', { class: 'mini', onclick: () => choose(it.id) }, '▶ شغّل') : null,
+      (it.by === me.id || isOwner()) ? h('button', { class: 'mini', onclick: () => sb.rpc('unsuggest', { p_room: room.id, p_video: it.id }) }, '🗑') : null,
+    ])) : [h('div', { class: 'empty', style: 'padding:14px' }, 'ماكو اقتراحات بعد')]));
+    loadProfiles(sug.map((x) => x.by)).then(() => {});
+    // end-of-video screen
+    if (room.phase !== 'choosing') { endScreen.style.display = 'none'; return; }
+    endScreen.style.display = '';
+    const counts = {};
+    for (const p of picks) counts[p.video_id] = (counts[p.video_id] || 0) + 1;
+    const mine = picks.find((p) => p.user_id === me.id)?.video_id;
+    const opts = room.options || [];
+    endScreen.replaceChildren(h('div', { class: 'end-inner' },
+      h('div', { class: 'end-head' }, h('div', {}, h('h2', {}, 'شنو نشوف بعد؟'),
+        h('p', {}, isOwner() ? 'صوّتوا، وأنت تگدر تختار مباشرة 👑' : room.control === 'all' ? 'صوّتوا، والأكثر أصوات يشتغل' : `صوّتوا، و${nameOf(room.owner_id)} عنده القرار الأخير 👑`)),
+        h('div', { class: 'countdown' }, endCountEl)),
+      opts.length ? h('div', { class: 'end-grid' }, ...opts.map((it) => h('div', { class: 'opt' + (mine === it.id ? ' on' : ''), onclick: () => vote(it.id) },
+        h('div', { class: 'thumb', style: it.thumb ? `background-image:url("${encodeURI(it.thumb)}")` : '' }, counts[it.id] ? h('span', { class: 'badge live-count' }, `👍 ${counts[it.id]}`) : null),
+        h('b', {}, it.title || 'فيديو'),
+        canControl() ? h('button', { class: 'btn sm primary', onclick: (e) => { e.stopPropagation(); choose(it.id); } }, '▶ شغّل هذا') : null)))
+        : h('div', { class: 'empty' }, 'ماكو اقتراحات. دوّروا من تبويب "الجاي" واقترحوا.'),
+      isOwner() ? h('div', { style: 'text-align:center;margin-top:10px' }, h('button', { class: 'btn sm danger', onclick: endRoom }, 'إنهاء اللمّة')) : null));
+  }
+  const endCountEl = h('span', {}, '');
+  let autoFor = null;
+  const endTick = setInterval(() => {
+    if (room.phase !== 'choosing') return;
+    const left = Math.max(0, Math.ceil(20 - (now() - ts(room.state_at)) / 1000));
+    endCountEl.textContent = left;
+    if (left === 0 && (room.options || []).length && autoFor !== ts(room.state_at) && amDriver()) {
+      autoFor = ts(room.state_at);
+      sb.rpc('auto_choose', { p_room: room.id });
+    }
+  }, 500);
+  onCleanup(() => clearInterval(endTick));
+  loadPicks();
+  renderNext();
 
   /* --- people --- */
   const speaking = new Set();
@@ -951,20 +1035,14 @@ async function renderRoom(code) {
     const body = h('div', { class: 'stack' },
       h('label', { class: 'f' }, 'اسم الغرفة', nameIn),
       h('label', { class: 'f' }, 'منو يشوف الغرفة؟', seg([['public', '🌍 عامة'], ['private', '🔒 بالرابط بس']], privacy, (v) => (privacy = v))),
-      h('label', { class: 'f' }, 'منو يتحكم بالفيديو؟', seg([['host', '👑 أنا بس'], ['all', '👥 الكل']], control, (v) => (control = v))),
-      h('button', { class: 'btn danger wide', onclick: async (e) => {
-        if (e.target.dataset.sure !== '1') { e.target.dataset.sure = '1'; e.target.textContent = 'متأكد؟ اضغط مرة ثانية للحذف'; return; }
-        const { error } = await sb.from('rooms').delete().eq('id', room.id);
-        if (error) return toast('ما گدرت أحذفها');
-        toast('انحذفت الغرفة'); location.hash = '#/';
-      } }, 'احذف الغرفة'));
+      h('label', { class: 'f' }, 'منو يتحكم بالفيديو؟', seg([['host', '👑 أنا بس'], ['all', '👥 الكل']], control, (v) => (control = v))));
     modal('إعدادات الغرفة', body, (close) => [
       h('button', { class: 'btn ghost', onclick: close }, 'إلغاء'),
       h('button', { class: 'btn primary', onclick: async () => {
         const name = nameIn.value.trim() || room.name;
         const { error } = await sb.from('rooms').update({ name, privacy, control }).eq('id', room.id);
         if (error) return toast('ما انحفظ: ' + error.message);
-        room = { ...room, name, privacy, control }; renderHeader(); loadQueue(); close(); toast('انحفظ ✅');
+        room = { ...room, name, privacy, control }; renderHeader(); renderNext(); close(); toast('انحفظ ✅');
       } }, 'حفظ'),
     ]);
   }
@@ -984,6 +1062,7 @@ async function route() {
   if (seq !== routeSeq) return;
   if (page === 'r' && arg) return renderRoom(decodeURIComponent(arg).toUpperCase().replace(/[^A-Z0-9]/g, ''));
   if (page === 'me') return renderProfile();
+  if (page === 'new') return renderNew();
   if (page && page !== 'login') { location.hash = '#/'; return; }
   return renderHome();
 }
