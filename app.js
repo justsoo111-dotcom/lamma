@@ -7,7 +7,16 @@ const sb = createClient(SB_URL, SB_KEY, {
   realtime: { params: { eventsPerSecond: 20 } },
 });
 
+const VERSION = '4';
 const $app = document.getElementById('app');
+async function checkVersion() {
+  try {
+    const v = (await (await fetch(`version.txt?t=${Date.now()}`, { cache: 'no-store' })).text()).trim();
+    if (v && v !== VERSION) location.reload();
+  } catch { /* offline */ }
+}
+setInterval(checkVersion, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 let me = null, myProfile = null;
 const profiles = new Map();
 let cleanups = [];
@@ -671,6 +680,7 @@ async function renderRoom(code) {
     }
     const { error } = await sb.rpc('start_choosing', { p_room: room.id, p_options: opts });
     if (error) console.warn(error);
+    channel.send({ type: 'broadcast', event: 'room', payload: {} }); refetchRoom();
   }
 
   const uiTick = setInterval(() => {
@@ -699,6 +709,8 @@ async function renderRoom(code) {
     .on('broadcast', { event: 'react' }, ({ payload }) => floatEmoji(payload.e))
     .on('broadcast', { event: 'rtc' }, ({ payload }) => onSignal(payload).catch((e) => console.warn('rtc', e)))
     .on('broadcast', { event: 'pk' }, () => loadPicksSoon())
+    .on('broadcast', { event: 'msg' }, async ({ payload: m }) => { await loadProfiles([m.user_id]); addMsg(m, true); })
+    .on('broadcast', { event: 'room' }, () => refetchRoom())
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${room.id}` }, ({ new: row }) => {
       const videoChanged = row.video_id !== room.video_id;
       const fresh = ts(row.state_at) >= ts(room.state_at) - 800;
@@ -718,16 +730,25 @@ async function renderRoom(code) {
     .on('presence', { event: 'sync' }, () => { presenceReady = true; renderPeople(); reconcilePeers(); })
     .on('presence', { event: 'join' }, ({ key, newPresences }) => { if (key !== sid && presenceReady && !newPresences.some((p) => p.uid === me.id)) sysMsg(`${newPresences[0]?.name || 'واحد'} دخل الغرفة 👋`); })
     .on('presence', { event: 'leave' }, ({ key, leftPresences }) => { dropPeer(key); if (presenceReady) sysMsg(`${leftPresences[0]?.name || 'واحد'} طلع`); })
-    .subscribe((status) => {
-      if (status === 'SUBSCRIBED') { trackMe(); refetchRoom(); }
-      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') toast('الاتصال ضعيف، دا أحاول أرجع أتصل...');
+    .subscribe((status, err) => {
+      if (status === 'SUBSCRIBED') { trackMe(); refetchRoom(); loadNewMsgs(); loadPicks(); }
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') { console.warn('realtime', status, err); toast('الاتصال ضعيف، دا أحاول أرجع أتصل...'); }
     });
   onCleanup(() => sb.removeChannel(channel));
 
-  async function refetchRoom() {
+  async function refetchRoom(force = true) {
     const { data } = await sb.from('rooms').select('*').eq('id', room.id).maybeSingle();
-    if (data && alive) { room = data; renderHeader(); paintPlay(); apply(true); renderNext(); }
+    if (!alive) return;
+    if (!data) { toast('خلصت اللمّة 👋'); location.hash = '#/'; return; }
+    const changed = data.video_id !== room.video_id || data.phase !== room.phase || ts(data.state_at) > ts(room.state_at) + 800
+      || JSON.stringify(data.suggestions) !== JSON.stringify(room.suggestions) || JSON.stringify(data.options) !== JSON.stringify(room.options) || data.control !== room.control || data.name !== room.name;
+    if (!changed && !force) return;
+    const videoChanged = data.video_id !== room.video_id;
+    if (ts(data.state_at) < ts(room.state_at) - 800 && !videoChanged) { Object.assign(data, { playing: room.playing, position: room.position, state_at: room.state_at }); }
+    room = data; renderHeader(); paintPlay(); apply(videoChanged || force); renderNext();
   }
+  const safety = setInterval(() => { if (entered) { refetchRoom(false); loadNewMsgs(); } }, 8000);
+  onCleanup(() => clearInterval(safety));
   function trackMe() {
     channel.track({ uid: me.id, name: myProfile?.display_name || 'ضيف', avatar: avatarUrlOf(myProfile), mic: micOn, entered, at: Date.now() }).catch(() => {});
   }
@@ -778,6 +799,13 @@ async function renderRoom(code) {
     rows.forEach((m) => addMsg(m, false));
     chatList.scrollTop = chatList.scrollHeight;
   }
+  async function loadNewMsgs() {
+    const last = Math.max(0, ...[...shownMsgs].filter((x) => typeof x === 'number'));
+    const { data } = await sb.from('messages').select('*').eq('room_id', room.id).gt('id', last).order('id').limit(50);
+    if (!data?.length || !alive) return;
+    await loadProfiles(data.map((m) => m.user_id));
+    data.forEach((m) => addMsg(m, true));
+  }
   async function sendChat() {
     const body = chatIn.value.trim();
     if (!body) return;
@@ -785,6 +813,7 @@ async function renderRoom(code) {
     const { data, error } = await sb.from('messages').insert({ room_id: room.id, user_id: me.id, body }).select().single();
     if (error) { toast('ما وصلت الرسالة'); chatIn.value = body; return; }
     addMsg(data, false);
+    channel.send({ type: 'broadcast', event: 'msg', payload: data });
   }
   loadChat();
 
@@ -814,16 +843,19 @@ async function renderRoom(code) {
   async function suggest(it) {
     const { error } = await sb.rpc('suggest', { p_room: room.id, p_item: it });
     if (error) return toast('ما گدرت أقترحه');
+    channel.send({ type: 'broadcast', event: 'room', payload: {} }); refetchRoom();
     toast('انضاف للاقتراحات ✅');
   }
   async function playNow(it) {
     if (!canControl()) return;
     const { error } = await sb.rpc('set_video', { p_room: room.id, p_kind: it.kind, p_video: it.id, p_title: it.title || 'فيديو', p_thumb: it.thumb || '' });
     if (error) toast('ما گدرت أشغّله');
+    channel.send({ type: 'broadcast', event: 'room', payload: {} }); refetchRoom();
   }
   async function choose(id) {
     const { error } = await sb.rpc('choose', { p_room: room.id, p_video: id });
     if (error) toast('ما گدرت أشغّله');
+    channel.send({ type: 'broadcast', event: 'room', payload: {} }); refetchRoom();
   }
   async function vote(id) {
     const { error } = await sb.rpc('pick', { p_room: room.id, p_video: id });
@@ -844,7 +876,7 @@ async function renderRoom(code) {
     suggList.replaceChildren(...(sug.length ? sug.map((it) => vcard(it, () => [
       h('small', { style: 'color:var(--mute)' }, `اقترحه ${nameOf(it.by)}`),
       canControl() ? h('button', { class: 'mini', onclick: () => choose(it.id) }, '▶ شغّل') : null,
-      (it.by === me.id || isOwner()) ? h('button', { class: 'mini', onclick: () => sb.rpc('unsuggest', { p_room: room.id, p_video: it.id }) }, '🗑') : null,
+      (it.by === me.id || isOwner()) ? h('button', { class: 'mini', onclick: () => sb.rpc('unsuggest', { p_room: room.id, p_video: it.id }).then(() => { channel.send({ type: 'broadcast', event: 'room', payload: {} }); refetchRoom(); }) }, '🗑') : null,
     ])) : [h('div', { class: 'empty', style: 'padding:14px' }, 'ماكو اقتراحات بعد')]));
     loadProfiles(sug.map((x) => x.by)).then(() => {});
     // end-of-video screen
@@ -873,7 +905,7 @@ async function renderRoom(code) {
     endCountEl.textContent = left;
     if (left === 0 && (room.options || []).length && autoFor !== ts(room.state_at) && amDriver()) {
       autoFor = ts(room.state_at);
-      sb.rpc('auto_choose', { p_room: room.id });
+      sb.rpc('auto_choose', { p_room: room.id }).then(() => { channel.send({ type: 'broadcast', event: 'room', payload: {} }); refetchRoom(); });
     }
   }, 500);
   onCleanup(() => clearInterval(endTick));
