@@ -9,7 +9,7 @@ const sb = createClient(SB_URL, SB_KEY, {
   realtime: { params: { eventsPerSecond: 20 } },
 });
 
-const VERSION = '8';
+const VERSION = '9';
 const $app = document.getElementById('app');
 async function checkVersion() {
   try {
@@ -509,6 +509,7 @@ async function renderRoom(code) {
   const stage = h('div', { class: 'stage' });
   const floaters = h('div', { class: 'floaters' });
   const speakers = h('div', { class: 'speakers' });
+  const endScreen = h('div', { class: 'endscreen', style: 'display:none' });
   const shield = h('div', { class: 'shield', ondblclick: () => fullscreen() });
   const wrap = h('div', { class: 'stage-wrap' }, stage, shield, endScreen, floaters, speakers);
   const playBtn = h('button', { class: 'icon-btn ctl', title: 'تشغيل/إيقاف', onclick: () => togglePlay() }, icon('play'));
@@ -560,7 +561,6 @@ async function renderRoom(code) {
 
   const settingsBtn = h('button', { class: 'icon-btn', title: 'إعدادات الغرفة', onclick: () => openSettings() }, icon('gear'));
   const endBtn = h('button', { class: 'btn sm danger', onclick: () => endRoom() }, 'إنهاء');
-  const endScreen = h('div', { class: 'endscreen', style: 'display:none' });
   const tapPlay = h('button', { class: 'tap-play', style: 'display:none', onclick: () => { unlockAudio(); tapPlay.style.display = 'none'; player.play(); apply(true); } }, '▶ اضغط حتى تلحگهم');
   wrap.append(tapPlay);
 
