@@ -9,7 +9,7 @@ const sb = createClient(SB_URL, SB_KEY, {
   realtime: { params: { eventsPerSecond: 20 } },
 });
 
-const VERSION = '9';
+const VERSION = '10';
 const $app = document.getElementById('app');
 async function checkVersion() {
   try {
@@ -592,10 +592,10 @@ async function renderRoom(code) {
     controls.classList.toggle('locked', !canControl());
     endBtn.style.display = isOwner() ? '' : 'none';
     nowTitle.textContent = room.video_title || (room.video_id ? 'فيديو' : 'ماكو فيديو بعد');
-    nowMeta.replaceChildren(
+    nowMeta.replaceChildren(...[
       h('span', { class: 'pill' }, room.control === 'all' ? '👥 الكل يتحكم' : `👑 ${nameOf(room.owner_id)} يتحكم`),
       room.video_kind === 'youtube' ? h('a', { class: 'pill', href: `https://youtu.be/${room.video_id}`, target: '_blank', rel: 'noopener' }, 'يوتيوب ↗') : null,
-      room.video_kind === 'drive' ? h('span', { class: 'pill' }, '📁 Google Drive') : null);
+      room.video_kind === 'drive' ? h('span', { class: 'pill' }, '📁 Google Drive') : null].filter(Boolean));
   }
   renderHeader();
 
@@ -798,7 +798,6 @@ async function renderRoom(code) {
     sb.rpc('touch_room', { p_room: room.id, p_viewers: Math.max(1, new Set(presentList().map((p) => p.uid)).size) });
   }
   onCleanup(() => { try { audioCtx?.close(); } catch { /* */ } });
-  enter();
   // if the room is playing but the browser blocked autoplay, offer a one-tap catch-up
   const blockedCheck = setInterval(() => {
     const blocked = entered && room.playing && room.phase === 'watching' && player.ready && !player.isPlaying() && !player.unsynced;
@@ -1112,6 +1111,7 @@ async function renderRoom(code) {
       } }, 'حفظ'),
     ]);
   }
+  enter();
 }
 
 /* ---------- router ---------- */
