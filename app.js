@@ -7,7 +7,7 @@ const sb = createClient(SB_URL, SB_KEY, {
   realtime: { params: { eventsPerSecond: 20 } },
 });
 
-const VERSION = '4';
+const VERSION = '5';
 const $app = document.getElementById('app');
 async function checkVersion() {
   try {
@@ -328,7 +328,7 @@ function startRoom(it) {
     h('label', { class: 'f' }, 'منو يتحكم بالتشغيل؟', seg([['host', '👑 أنا بس'], ['all', '👥 الكل']], control, (v) => (control = v))), err),
   (close) => [h('button', { class: 'btn primary', onclick: async (e) => {
     e.target.disabled = true;
-    const row = { name: (it.title || 'لمّة').slice(0, 60), privacy, control, owner_id: me.id, video_kind: it.kind, video_id: it.id, video_title: it.title, video_thumb: it.thumb || '', playing: true, position: 0, state_at: new Date(now()).toISOString() };
+    const row = { name: (it.title || 'لمّة').slice(0, 60), privacy, control, owner_id: me.id, video_kind: it.kind, video_id: it.id, video_title: it.title, video_thumb: it.thumb || '', playing: false, position: 0, state_at: new Date(now()).toISOString() };
     for (let i = 0; i < 4; i++) {
       row.code = newCode();
       const { error } = await sb.from('rooms').insert(row);
@@ -474,6 +474,7 @@ function createPlayer(stage, { onEnded, onError, onState, onMode }) {
     seek(t) { if (yt) yt.seekTo(Math.max(0, t), true); else if (video) video.currentTime = Math.max(0, t); },
     time() { return yt ? yt.getCurrentTime?.() || 0 : video?.currentTime || 0; },
     duration() { return yt ? yt.getDuration?.() || 0 : (isFinite(video?.duration) ? video.duration : 0); },
+    fresh() { if (yt) { const st = yt.getPlayerState?.(); return st === -1 || st === 5; } return video ? video.currentTime === 0 && video.paused : false; },
     isPlaying() { if (yt) { const s = yt.getPlayerState?.(); return s === 1 || s === 3; } return video ? !video.paused && !video.ended : false; },
     setVolume(v) { if (yt) yt.setVolume?.(Math.round(v * 100)); if (video) video.volume = v; },
     setMuted(m) { if (yt) { m ? yt.mute?.() : yt.unMute?.(); } if (video) video.muted = m; },
@@ -555,11 +556,8 @@ async function renderRoom(code) {
   const settingsBtn = h('button', { class: 'icon-btn', title: 'إعدادات الغرفة', onclick: () => openSettings() }, icon('gear'));
   const endBtn = h('button', { class: 'btn sm danger', onclick: () => endRoom() }, 'إنهاء');
   const endScreen = h('div', { class: 'endscreen', style: 'display:none' });
-  const gate = h('div', { class: 'gate' }, h('div', {},
-    h('h2', {}, room.name),
-    h('p', {}, 'اضغط حتى تدخل وتشتغل المزامنة والصوت'),
-    h('button', { class: 'btn primary', onclick: () => enter() }, 'ادخل الغرفة 🎬')));
-  wrap.append(gate);
+  const tapPlay = h('button', { class: 'tap-play', style: 'display:none', onclick: () => { unlockAudio(); tapPlay.style.display = 'none'; player.play(); apply(true); } }, '▶ اضغط حتى تلحگهم');
+  wrap.append(tapPlay);
 
   $app.replaceChildren(h('div', { class: 'room' },
     h('div', { class: 'room-top' },
@@ -627,9 +625,11 @@ async function renderRoom(code) {
       if (room.playing) {
         if (!player.isPlaying() && !(dur && exp >= dur - 0.5)) player.play();
         if (force || Math.abs(player.time() - exp) > 1.6) player.seek(exp);
+      } else if (player.fresh() && exp < 1) {
+        // not started yet: leave YouTube's cover frame showing, waiting for play
       } else {
         if (player.isPlaying()) player.pause();
-        if (force || Math.abs(player.time() - exp) > 0.6) player.seek(exp);
+        if (force || Math.abs(player.time() - exp) > 0.6) { player.seek(exp); if (player.kind === 'youtube') setTimeout(() => { if (!room.playing) player.pause(); }, 400); }
       }
     } finally {
       applying = false;
@@ -648,6 +648,7 @@ async function renderRoom(code) {
     if (error) toast('ما گدرت أحدّث التشغيل');
   }
   function togglePlay() {
+    unlockAudio();
     if (!room.video_id) { setTab('queue'); return; }
     sendPlayback(!room.playing, player.ready ? player.time() : expected());
   }
@@ -731,7 +732,7 @@ async function renderRoom(code) {
     .on('presence', { event: 'join' }, ({ key, newPresences }) => { if (key !== sid && presenceReady && !newPresences.some((p) => p.uid === me.id)) sysMsg(`${newPresences[0]?.name || 'واحد'} دخل الغرفة 👋`); })
     .on('presence', { event: 'leave' }, ({ key, leftPresences }) => { dropPeer(key); if (presenceReady) sysMsg(`${leftPresences[0]?.name || 'واحد'} طلع`); })
     .subscribe((status, err) => {
-      if (status === 'SUBSCRIBED') { trackMe(); refetchRoom(); loadNewMsgs(); loadPicks(); }
+      if (status === 'SUBSCRIBED') { if (!entered) enter(); trackMe(); refetchRoom(); loadNewMsgs(); loadPicks(); }
       if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') { console.warn('realtime', status, err); toast('الاتصال ضعيف، دا أحاول أرجع أتصل...'); }
     });
   onCleanup(() => sb.removeChannel(channel));
@@ -760,18 +761,29 @@ async function renderRoom(code) {
   }, 30000);
   onCleanup(() => clearInterval(heartbeat));
 
-  /* --- enter (user gesture) --- */
+  /* --- enter: the video shows straight away; audio unlocks on the first tap --- */
   let audioCtx = null;
+  function unlockAudio() {
+    try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); } catch { /* */ }
+    document.querySelectorAll('#audios audio').forEach((a) => a.play().catch(() => {}));
+  }
+  const onFirstTap = () => unlockAudio();
+  document.addEventListener('pointerdown', onFirstTap);
+  onCleanup(() => document.removeEventListener('pointerdown', onFirstTap));
   async function enter() {
-    gate.remove();
     entered = true;
-    try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch { /* */ }
     trackMe();
     await apply(true);
     paintPlay();
-    if (amDriver() || presentList().length <= 1) sb.rpc('touch_room', { p_room: room.id, p_viewers: new Set(presentList().map((p) => p.uid)).size || 1 });
+    sb.rpc('touch_room', { p_room: room.id, p_viewers: Math.max(1, new Set(presentList().map((p) => p.uid)).size) });
   }
   onCleanup(() => { try { audioCtx?.close(); } catch { /* */ } });
+  // if the room is playing but the browser blocked autoplay, offer a one-tap catch-up
+  const blockedCheck = setInterval(() => {
+    const blocked = entered && room.playing && room.phase === 'watching' && player.ready && !player.isPlaying() && !player.unsynced;
+    tapPlay.style.display = blocked ? '' : 'none';
+  }, 1500);
+  onCleanup(() => clearInterval(blockedCheck));
 
   /* --- chat --- */
   const shownMsgs = new Set();
@@ -1009,6 +1021,7 @@ async function renderRoom(code) {
     P.stopMeter = meter(stream, peerSid);
   }
   function meter(stream, key) {
+    unlockAudio();
     if (!audioCtx) return () => {};
     let src, an;
     try { src = audioCtx.createMediaStreamSource(stream); an = audioCtx.createAnalyser(); an.fftSize = 512; src.connect(an); } catch { return () => {}; }

@@ -248,3 +248,4 @@ input[type=range]::-moz-range-thumb{width:15px;height:15px;border:0;border-radiu
 .opt .thumb{aspect-ratio:16/9;position:relative}
 .badge.live-count{position:absolute;top:8px;left:8px;background:var(--accent);color:#fff}
 @media (max-width:560px){.end-grid{grid-template-columns:1fr 1fr}.endscreen{padding:12px}.countdown{width:44px;height:44px;font-size:17px}}
+.tap-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;border:0;border-radius:999px;padding:14px 24px;font-weight:700;font-size:16px;background:var(--grad);color:#fff;cursor:pointer;box-shadow:0 10px 30px #0009}
