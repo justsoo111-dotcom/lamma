@@ -7,12 +7,15 @@ const sb = createClient(SB_URL, SB_KEY, {
   realtime: { params: { eventsPerSecond: 20 } },
 });
 
-const VERSION = '5';
+const VERSION = '6';
 const $app = document.getElementById('app');
 async function checkVersion() {
   try {
     const v = (await (await fetch(`version.txt?t=${Date.now()}`, { cache: 'no-store' })).text()).trim();
-    if (v && v !== VERSION) location.reload();
+    if (!v || v === VERSION || sessionStorage.getItem('lamma_reloaded') === v) return;
+    sessionStorage.setItem('lamma_reloaded', v);
+    // a fresh address skips the cached page, so the new files load (no reload loop)
+    location.replace(`${location.pathname}?v=${v}${location.hash}`);
   } catch { /* offline */ }
 }
 setInterval(checkVersion, 60000);
@@ -732,7 +735,7 @@ async function renderRoom(code) {
     .on('presence', { event: 'join' }, ({ key, newPresences }) => { if (key !== sid && presenceReady && !newPresences.some((p) => p.uid === me.id)) sysMsg(`${newPresences[0]?.name || 'واحد'} دخل الغرفة 👋`); })
     .on('presence', { event: 'leave' }, ({ key, leftPresences }) => { dropPeer(key); if (presenceReady) sysMsg(`${leftPresences[0]?.name || 'واحد'} طلع`); })
     .subscribe((status, err) => {
-      if (status === 'SUBSCRIBED') { if (!entered) enter(); trackMe(); refetchRoom(); loadNewMsgs(); loadPicks(); }
+      if (status === 'SUBSCRIBED') { trackMe(); refetchRoom(); loadNewMsgs(); loadPicks(); }
       if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') { console.warn('realtime', status, err); toast('الاتصال ضعيف، دا أحاول أرجع أتصل...'); }
     });
   onCleanup(() => sb.removeChannel(channel));
@@ -778,6 +781,7 @@ async function renderRoom(code) {
     sb.rpc('touch_room', { p_room: room.id, p_viewers: Math.max(1, new Set(presentList().map((p) => p.uid)).size) });
   }
   onCleanup(() => { try { audioCtx?.close(); } catch { /* */ } });
+  enter();
   // if the room is playing but the browser blocked autoplay, offer a one-tap catch-up
   const blockedCheck = setInterval(() => {
     const blocked = entered && room.playing && room.phase === 'watching' && player.ready && !player.isPlaying() && !player.unsynced;
