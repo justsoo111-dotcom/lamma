@@ -2,12 +2,14 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 
 const SB_URL = 'https://kdzpeztnujioedqlcxdm.supabase.co';
 const SB_KEY = 'sb_publishable_KtmheOfafo8WGMUSyxWZbA_2Em9YMWo';
+// ?as=name keeps a separate sign-in per tab (lets two accounts be tested side by side)
+const AS = (new URLSearchParams(location.search).get('as') || '').replace(/\W/g, '').slice(0, 12);
 const sb = createClient(SB_URL, SB_KEY, {
-  auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, autoRefreshToken: true },
+  auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, autoRefreshToken: true, ...(AS ? { storageKey: `lamma-${AS}` } : {}) },
   realtime: { params: { eventsPerSecond: 20 } },
 });
 
-const VERSION = '7';
+const VERSION = '8';
 const $app = document.getElementById('app');
 async function checkVersion() {
   try {
@@ -15,7 +17,7 @@ async function checkVersion() {
     if (!v || v === VERSION || sessionStorage.getItem('lamma_reloaded') === v) return;
     sessionStorage.setItem('lamma_reloaded', v);
     // a fresh address skips the cached page, so the new files load (no reload loop)
-    location.replace(`${location.pathname}?v=${v}${location.hash}`);
+    location.replace(`${location.pathname}?v=${v}${AS ? '&as=' + AS : ''}${location.hash}`);
   } catch { /* offline */ }
 }
 setInterval(checkVersion, 60000);
@@ -1134,7 +1136,7 @@ async function route() {
 (async function init() {
   syncClock();
   const { data: { session } } = await sb.auth.getSession();
-  if (location.search.includes('code=') || location.search.includes('error')) history.replaceState(null, '', location.pathname + location.hash);
+  if (location.search.includes('code=') || location.search.includes('error')) history.replaceState(null, '', location.pathname + (AS ? '?as=' + AS : '') + location.hash);
   me = session?.user || null;
   if (me) await loadMe();
   sb.auth.onAuthStateChange((_ev, s) => {
