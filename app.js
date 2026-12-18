@@ -9,15 +9,14 @@ const sb = createClient(SB_URL, SB_KEY, {
   realtime: { params: { eventsPerSecond: 20 } },
 });
 
-const VERSION = '11';
+const VERSION = window.LAMMA_V || '';
 const $app = document.getElementById('app');
 async function checkVersion() {
   try {
     const v = (await (await fetch(`version.txt?t=${Date.now()}`, { cache: 'no-store' })).text()).trim();
-    if (!v || v === VERSION || sessionStorage.getItem('lamma_reloaded') === v) return;
+    if (!v || !VERSION || v === VERSION || sessionStorage.getItem('lamma_reloaded') === v) return;
     sessionStorage.setItem('lamma_reloaded', v);
-    // a fresh address skips the cached page, so the new files load (no reload loop)
-    location.replace(`${location.pathname}?v=${v}${AS ? '&as=' + AS : ''}${location.hash}`);
+    location.reload(); // the page's loader then pulls the files for the new version
   } catch { /* offline */ }
 }
 setInterval(checkVersion, 60000);
