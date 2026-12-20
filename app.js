@@ -339,6 +339,7 @@ function videoBrowser(actions, { compact = false } = {}) {
     const j = await ytFetch(q);
     if (my !== seq) return;
     if (j.error === 'no_key') { grid.replaceChildren(h('div', { class: 'empty' }, 'البحث بيوتيوب بعده ما مفعّل. هسه الصق رابط الفيديو من يوتيوب بالمربع فوگ.')); return; }
+    if (!j.error && !Array.isArray(j.items)) j.error = 'bad';
     if (j.error) { grid.replaceChildren(h('div', { class: 'empty' }, j.error === 'quota' ? 'خلصت بحوث اليوم، جرّب باچر أو الصق رابط مباشرة' : 'صار خطأ بالبحث، جرّب مرة ثانية')); return; }
     grid.replaceChildren(...(j.items.length ? j.items.map((it) => vcard(it, actions)) : [h('div', { class: 'empty' }, 'ماكو نتائج')]));
   }
