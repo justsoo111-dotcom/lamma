@@ -249,3 +249,16 @@ input[type=range]::-moz-range-thumb{width:15px;height:15px;border:0;border-radiu
 .badge.live-count{position:absolute;top:8px;left:8px;background:var(--accent);color:#fff}
 @media (max-width:560px){.end-grid{grid-template-columns:1fr 1fr}.endscreen{padding:12px}.countdown{width:44px;height:44px;font-size:17px}}
 .tap-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;border:0;border-radius:999px;padding:14px 24px;font-weight:700;font-size:16px;background:var(--grad);color:#fff;cursor:pointer;box-shadow:0 10px 30px #0009}
+
+/* Netflix / Shahid via the extension */
+.ext-card p{color:var(--mute);margin:6px 0 16px;line-height:1.7;max-width:420px}
+.ext-card b{font-size:17px}
+.ext-logo{display:inline-block;font-weight:800;font-size:26px;letter-spacing:1px;padding:6px 16px;border-radius:10px;margin-bottom:12px}
+.ext-logo.netflix{color:#e50914;background:#000;border:1px solid #2a2a2a}
+.ext-logo.shahid{color:#fff;background:linear-gradient(135deg,#0bb1b1,#1d4ed8)}
+.step{display:flex;gap:14px;align-items:flex-start;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:14px}
+.step b{display:block;margin-bottom:4px}
+.step p{margin:0;color:var(--mute);line-height:1.7}
+.step-n{width:30px;height:30px;border-radius:50%;background:var(--grad);display:grid;place-items:center;font-weight:700;flex:none}
+.step code{background:var(--card2);padding:2px 6px;border-radius:6px}
+.browser .seg{flex-wrap:wrap}

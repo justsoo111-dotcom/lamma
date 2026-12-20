@@ -148,6 +148,14 @@ function parseVideo(raw) {
   let u;
   try { u = new URL(s.startsWith('http') ? s : 'https://' + s); } catch { return null; }
   const host = u.hostname.replace(/^www\.|^m\.|^music\./, '');
+  if (host === 'netflix.com' || host.endsWith('.netflix.com')) {
+    const id = (u.pathname.match(/\/watch\/(\d+)/) || [])[1];
+    return id ? { kind: 'netflix', id, thumb: '', title: '' } : { kind: 'netflix', id: '', needWatch: true };
+  }
+  if (host === 'shahid.mbc.net') {
+    const m = u.pathname.match(/id-(\d+)/);
+    return m ? { kind: 'shahid', id: u.pathname, thumb: '', title: '' } : null;
+  }
   if (host === 'drive.google.com' || host === 'drive.usercontent.google.com' || host === 'docs.google.com') {
     const id = (u.pathname.match(/\/file\/d\/([\w-]{10,})/) || [])[1] || u.searchParams.get('id') || '';
     if (/^[\w-]{10,}$/.test(id)) return { kind: 'drive', id, thumb: '', title: '' };
@@ -168,6 +176,11 @@ function parseVideo(raw) {
   function yt(id) { return { kind: 'youtube', id, thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, title: '' }; }
 }
 async function videoTitle(v) {
+  if (v.kind === 'netflix') return 'حلقة Netflix';
+  if (v.kind === 'shahid') {
+    const slug = decodeURIComponent(v.id.split('/').filter(Boolean).slice(-2, -1)[0] || '');
+    return slug ? slug.replace(/-/g, ' ').trim() : 'حلقة Shahid';
+  }
   if (v.kind === 'drive') {
     const info = await driveInfo(v.id);
     if (info.thumbnailLink && !v.thumb) v.thumb = info.thumbnailLink;
@@ -300,12 +313,18 @@ function videoBrowser(actions, { compact = false } = {}) {
   const linkBox = h('form', { class: 'searchbar', style: 'display:none', onsubmit: (e) => { e.preventDefault(); fromLink(); } }, linkIn, h('button', { class: 'btn primary' }, 'تمام'));
   function setSrc(v) {
     src = v; ytBox.style.display = v === 'youtube' ? '' : 'none'; if (trendTitle) trendTitle.style.display = v === 'youtube' ? '' : 'none'; linkBox.style.display = v === 'youtube' ? 'none' : '';
-    linkIn.placeholder = v === 'drive' ? 'https://drive.google.com/file/d/...' : 'https://.../video.mp4';
-    hint.textContent = v === 'drive' ? 'لازم الملف يكون مشارك "أي شخص لديه الرابط".' : v === 'link' ? 'رابط مباشر لملف فيديو (mp4 أو webm).' : '';
+    linkIn.placeholder = { drive: 'https://drive.google.com/file/d/...', netflix: 'https://www.netflix.com/watch/...', shahid: 'https://shahid.mbc.net/ar/player/...' }[v] || 'https://.../video.mp4';
+    hint.replaceChildren(...({
+      drive: ['لازم الملف يكون مشارك "أي شخص لديه الرابط".'],
+      link: ['رابط مباشر لملف فيديو (mp4 أو webm).'],
+      netflix: ['شغّل الحلقة على Netflix، وانسخ الرابط من فوگ (يبدي بـ netflix.com/watch). كل واحد بالغرفة يحتاج اشتراك Netflix و ', h('a', { href: '#/ext', style: 'color:var(--accent)' }, 'إضافة لمّة'), '، على كروم بالكمبيوتر.'],
+      shahid: ['افتح الحلقة على Shahid وانسخ رابطها. كل واحد بالغرفة يحتاج اشتراك Shahid و ', h('a', { href: '#/ext', style: 'color:var(--accent)' }, 'إضافة لمّة'), '، على كروم بالكمبيوتر.'],
+    }[v] || []));
     if (v === 'youtube') run(qIn.value); else grid.replaceChildren();
   }
   async function fromLink() {
     const v = parseVideo(linkIn.value);
+    if (v?.needWatch) return toast('هذا رابط صفحة المسلسل. شغّل الحلقة وانسخ الرابط اللي بيه /watch/');
     if (!v) return toast('الرابط مو مدعوم');
     v.title = await videoTitle(v);
     grid.replaceChildren(vcard(v, actions));
@@ -325,7 +344,7 @@ function videoBrowser(actions, { compact = false } = {}) {
   }
   const trendTitle = !compact ? h('h2', { class: 'sec', style: 'margin:18px 0 10px' }, 'الرائج هسه') : null;
   const el = h('div', { class: 'browser' },
-    seg([['youtube', '▶️ يوتيوب'], ['drive', '📁 Google Drive'], ['link', '🔗 رابط']], src, setSrc),
+    seg([['youtube', '▶️ يوتيوب'], ['netflix', 'Netflix'], ['shahid', 'Shahid'], ['drive', '📁 Drive'], ['link', '🔗 رابط']], src, setSrc),
     ytBox, linkBox, hint, trendTitle, grid);
   setTimeout(() => run(''), 0);
   el.refresh = () => run(qIn.value);
@@ -398,6 +417,23 @@ async function renderHome() {
   onCleanup(() => { sb.removeChannel(ch); clearInterval(iv); });
 }
 
+/* ---------- extension install ---------- */
+function renderExt() {
+  const ok = hasExt();
+  const step = (n, title, body) => h('div', { class: 'step' }, h('span', { class: 'step-n' }, n), h('div', {}, h('b', {}, title), h('p', {}, ...[].concat(body))));
+  $app.replaceChildren(h('div', { class: 'page' }, header(), h('div', { class: 'profile', style: 'max-width:620px' },
+    h('h1', { class: 'pagetitle' }, 'إضافة لمّة للمتصفح'),
+    h('p', { style: 'color:var(--mute);line-height:1.8' }, 'حتى تشوفون Netflix و Shahid سوا بنفس الثانية، وصاحب الغرفة هو المتحكم. كل واحد يشوف من اشتراكه، ولمّة ما تطلب كلمة سر أي حساب.'),
+    ok ? h('div', { class: 'note', style: 'margin:14px 0' }, '✅ الإضافة مثبتة على هذا المتصفح') : null,
+    h('div', { class: 'stack', style: 'margin-top:14px' },
+      step('1', 'نزّل الإضافة', h('a', { class: 'btn primary sm', href: 'ext/lamma-ext.zip', download: 'lamma-ext.zip' }, 'تنزيل lamma-ext.zip')),
+      step('2', 'فك الضغط', 'اضغط على الملف بالزر اليمين واختار "استخراج الكل" (Extract All).'),
+      step('3', 'افتح صفحة الإضافات بكروم', ['اكتب ', h('code', { dir: 'ltr' }, 'chrome://extensions'), ' بشريط العنوان، وفعّل "وضع المطوّر" (Developer mode) من فوگ.']),
+      step('4', 'ثبّتها', 'اضغط "تحميل غير المضغوط" (Load unpacked)، واختار المجلد اللي استخرجته.'),
+      step('5', 'ارجع للمّة وحدّث الصفحة', 'تطلع هنا علامة ✅. بعدها افتح الغرفة، واضغط "افتح الحلقة"، وخلي صفحة لمّة مفتوحة حتى تبقى الدردشة والصوت.')),
+    h('p', { class: 'subtle', style: 'margin-top:16px' }, 'تشتغل على كروم أو Edge بالكمبيوتر. الموبايل ما يدعم الإضافات.'))));
+}
+
 /* ---------- profile ---------- */
 function renderProfile() {
   const nameIn = h('input', { value: myProfile?.display_name || '', maxlength: 40 });
@@ -439,6 +475,18 @@ function ytApi() {
     document.head.append(h('script', { src: 'https://www.youtube.com/iframe_api' }));
   }));
 }
+const extUrl = (k, id) => (k === 'netflix' ? `https://www.netflix.com/watch/${id}` : `https://shahid.mbc.net${id}`);
+const hasExt = () => !!document.documentElement.dataset.lammaExt;
+function extCard(k, id) {
+  const name = k === 'netflix' ? 'Netflix' : 'Shahid';
+  return h('div', { class: 'stage-empty ext-card' }, h('div', {},
+    h('div', { class: 'ext-logo ' + k }, name),
+    hasExt()
+      ? [h('b', {}, `الحلقة تشتغل على ${name} عند كل واحد`), h('p', {}, 'افتحها، وصاحب الغرفة يتحكم بالتشغيل والإيقاف والتقديم عند الكل بنفس الثانية.'),
+        h('a', { class: 'btn primary', href: extUrl(k, id), target: '_blank', rel: 'noopener' }, `افتح الحلقة بـ ${name} ↗`)]
+      : [h('b', {}, `تحتاج إضافة لمّة حتى تشوف ${name} ويا الغرفة`), h('p', {}, `ثبّتها مرة وحدة على كروم بالكمبيوتر، وخلي حسابك بـ ${name} مسجل دخول.`),
+        h('a', { class: 'btn primary', href: '#/ext' }, 'ثبّت إضافة لمّة')]));
+}
 function createPlayer(stage, { onEnded, onError, onState, onMode }) {
   let kind = null, vid = null, yt = null, video = null, ready = false, token = 0, unsynced = false;
   const empty = () => h('div', { class: 'stage-empty' }, h('div', {}, h('b', {}, 'ماكو فيديو شغال'), 'روح لتبويب الاقتراحات وحط رابط يوتيوب أو فيديو'));
@@ -452,6 +500,7 @@ function createPlayer(stage, { onEnded, onError, onState, onMode }) {
       try { yt?.destroy(); } catch { /* */ }
       yt = null; video = null; stage.replaceChildren();
       if (!k || !id) { stage.append(empty()); return; }
+      if (k === 'netflix' || k === 'shahid') { stage.append(extCard(k, id)); return; }
       if (k === 'youtube') {
         await ytApi();
         if (my !== token) return;
@@ -600,7 +649,9 @@ async function renderRoom(code) {
     else (wrap.requestFullscreen || wrap.webkitRequestFullscreen)?.call(wrap).catch?.(() => {});
   }
 
+  function tellExt() { window.postMessage({ lamma: 'room', room: { id: room.id, code: room.code, video_kind: room.video_kind, video_id: room.video_id, owner_id: room.owner_id, control: room.control } }, location.origin); }
   function renderHeader() {
+    tellExt();
     titleEl.textContent = room.name;
     subEl.textContent = `${room.privacy === 'private' ? '🔒 خاصة' : '🌍 عامة'} · صاحبها ${nameOf(room.owner_id)}`;
     settingsBtn.style.display = isOwner() ? '' : 'none';
@@ -1136,6 +1187,7 @@ async function route() {
   if (page === 'r' && arg) return renderRoom(decodeURIComponent(arg).toUpperCase().replace(/[^A-Z0-9]/g, ''));
   if (page === 'me') return renderProfile();
   if (page === 'new') return renderNew();
+  if (page === 'ext') return renderExt();
   if (page && page !== 'login') { location.hash = '#/'; return; }
   return renderHome();
 }
