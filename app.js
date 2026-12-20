@@ -829,7 +829,7 @@ async function renderRoom(code) {
   const heartbeat = setInterval(() => {
     if (!entered || !amDriver()) return;
     const uids = new Set(presentList().map((p) => p.uid));
-    sb.rpc('touch_room', { p_room: room.id, p_viewers: uids.size });
+    sb.rpc('touch_room', { p_room: room.id, p_viewers: uids.size }).then(() => {});
   }, 20000);
   onCleanup(() => clearInterval(heartbeat));
 
@@ -854,7 +854,7 @@ async function renderRoom(code) {
     trackMe();
     await apply(true);
     paintPlay();
-    sb.rpc('touch_room', { p_room: room.id, p_viewers: Math.max(1, new Set(presentList().map((p) => p.uid)).size) });
+    sb.rpc('touch_room', { p_room: room.id, p_viewers: Math.max(1, new Set(presentList().map((p) => p.uid)).size) }).then(() => {});
   }
   onCleanup(() => { try { audioCtx?.close(); } catch { /* */ } });
   // if the room is playing but the browser blocked autoplay, offer a one-tap catch-up

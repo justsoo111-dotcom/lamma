@@ -129,5 +129,5 @@ setInterval(() => {
 }, 1500);
 setInterval(refetch, 8000);
 // while someone is watching here, the room stays alive (the lamma tab may be asleep in the background)
-setInterval(() => { if (sb && room && token) sb.rpc('touch_room', { p_room: room.id, p_viewers: -1 }); }, 30000);
+setInterval(() => { if (sb && room && token) sb.rpc('touch_room', { p_room: room.id, p_viewers: -1 }).then(() => {}); }, 30000);
 start();
