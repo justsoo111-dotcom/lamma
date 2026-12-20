@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>ext test</title><body style="background:#111;color:#fff;font:16px sans-serif">
+<video id="v" muted playsinline preload="auto" style="width:480px" src="https://www.googleapis.com/drive/v3/files/1QD_HjP7fhHApMySxYsUZlRRYiACjbp_g?alt=media&key=AIzaSyDij4WAAqsA7f72AtEtToxyRSlhQIaF-9I"></video>
+<script>
+// stand-in for the browser-extension storage, so the real sync.js can run here
+const __store = {}; const __ls = [];
+window.chrome = { storage: { local: {
+  get: async (keys) => Object.fromEntries(keys.map((k) => [k, __store[k]])),
+  set: async (o) => { const c = {}; for (const k in o) { c[k] = { newValue: o[k] }; __store[k] = o[k]; } __ls.forEach((f) => f(c)); },
+}, onChanged: { addListener: (f) => __ls.push(f) } } };
+window.startSync = (st) => { Object.assign(__store, st); const s = document.createElement('script'); s.src = '../ext/sync.js?' + Date.now(); document.body.append(s); };
+</script>
