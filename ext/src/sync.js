@@ -48,6 +48,7 @@ function apply(force) {
   if (!room || !v || !v.duration) return;
   if (currentId() !== roomVideoId(room)) { setBadge('هاي مو حلقة الغرفة', false); return; }
   let exp = Math.min(expected(), v.duration - 0.5);
+  if (!isFinite(exp)) return;
   if (room.playing && v.paused) { applyingUntil = Date.now() + 1500; v.play().catch(() => setBadge('اضغط تشغيل مرة وحدة حتى تلحگهم', false)); }
   if (!room.playing && !v.paused) { applyingUntil = Date.now() + 1500; v.pause(); }
   if (force || Math.abs(v.currentTime - exp) > (room.playing ? 1.6 : 0.6)) seekTo(exp);
@@ -127,4 +128,6 @@ setInterval(() => {
   if (room) apply(false);
 }, 1500);
 setInterval(refetch, 8000);
+// while someone is watching here, the room stays alive (the lamma tab may be asleep in the background)
+setInterval(() => { if (sb && room && token) sb.rpc('touch_room', { p_room: room.id, p_viewers: -1 }); }, 30000);
 start();
