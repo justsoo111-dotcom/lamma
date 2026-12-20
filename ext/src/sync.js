@@ -83,7 +83,8 @@ async function refetch() {
   if (!sb || !room) return;
   const { data } = await sb.from('rooms').select('*').eq('id', room.id).maybeSingle();
   if (!data) { room = null; setBadge('خلصت اللمّة', false); return; }
-  const fresh = ts(data.state_at) >= ts(room.state_at) - 800;
+  // first load (no state yet) always takes the room's real position
+  const fresh = room.state_at == null || ts(data.state_at) >= ts(room.state_at) - 800;
   room = fresh ? data : { ...data, playing: room.playing, position: room.position, state_at: room.state_at };
   apply(false);
 }
